@@ -11,8 +11,8 @@ and dispatch an email to ali.kashifmalik@gmail.com with:
 
 import os
 import sys
+import html
 import json
-import base64
 import urllib.parse
 from datetime import date
 from pathlib import Path
@@ -230,12 +230,8 @@ def send_post_email(item):
         print("ERROR: RESEND_API_KEY is not configured.")
         return False
 
-    print(f"🎬 Generating video for Day {item['day']}...")
-    video_info = build_video(day=item["day"])
-
-    # Direct GitHub raw download link (works 100% immediately without requiring GitHub Pages)
-    video_web_url = f"{GITHUB_RAW_BASE}/{video_info['name']}"
-    pages_video_url = f"https://kashif-malik12.github.io/Allonssy/videos/{video_info['name']}"
+    print(f"🎬 Generating video asset for Day {item['day']}...")
+    build_video(day=item["day"])
 
     # Pre-filled Reddit submission link
     reddit_params = {
@@ -243,6 +239,10 @@ def send_post_email(item):
         "text": item["body"]
     }
     submit_url = f"https://www.reddit.com/{item['target']}/submit?{urllib.parse.urlencode(reddit_params)}"
+    safe_title = html.escape(item["title"])
+    safe_body = html.escape(item["body"])
+    safe_desc = html.escape(item["description"])
+    safe_flair = html.escape(item["flair_needed"])
 
     html_content = f"""
     <!DOCTYPE html>
@@ -253,17 +253,13 @@ def send_post_email(item):
         body {{ font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; background: #0E241F; color: #1E293B; margin: 0; padding: 24px 12px; }}
         .card {{ background: #ffffff; border-radius: 14px; padding: 24px; max-width: 640px; margin: 0 auto; border: 1px solid #e2e8f0; box-shadow: 0 4px 6px -1px rgba(0,0,0,0.05); }}
         .badge {{ display: inline-block; background: #E6F4F1; color: #0F766E; padding: 6px 14px; border-radius: 999px; font-size: 13px; font-weight: bold; margin-bottom: 12px; }}
-        .badge-video {{ background: #fdf2f8; color: #9d174d; border: 1px solid #fbcfe8; }}
         .badge-reddit {{ background: #ffedd5; color: #c2410c; border: 1px solid #fed7aa; }}
         .flair-pill {{ display: inline-block; background: #fef3c7; color: #92400e; padding: 4px 10px; border-radius: 6px; font-size: 12px; font-weight: 600; border: 1px solid #fde68a; }}
         .section-box {{ background: #F5F1E8; border: 1px solid #E6DDCE; border-radius: 12px; padding: 18px; margin-bottom: 20px; }}
-        .warning-box {{ background: #fffbeb; border-left: 4px solid #f59e0b; padding: 12px; border-radius: 6px; margin: 15px 0; font-size: 13px; color: #78350f; }}
         h2 {{ color: #0F766E; margin-top: 6px; margin-bottom: 8px; }}
         h3 {{ color: #12211D; margin-top: 0; font-size: 17px; }}
         .btn {{ display: inline-block; background: #0F766E; color: #ffffff !important; padding: 14px 26px; border-radius: 10px; text-decoration: none; font-weight: bold; font-size: 15px; margin: 10px 4px; text-align: center; }}
         .btn:hover {{ background: #0D655E; }}
-        .btn-sub {{ background: #CC7A00; }}
-        .caption-code {{ display: block; background: #ffffff; padding: 12px; border-radius: 8px; font-size: 13px; line-height: 1.5; color: #334155; margin-top: 8px; border: 1px solid #cbd5e1; }}
         .preview {{ background: #ffffff; padding: 14px; border-radius: 8px; font-size: 13px; line-height: 1.5; white-space: pre-wrap; color: #334155; border: 1px solid #cbd5e1; }}
         .footer {{ font-size: 12px; color: #64748b; margin-top: 24px; text-align: center; border-top: 1px solid #e2e8f0; padding-top: 14px; }}
       </style>
@@ -271,31 +267,26 @@ def send_post_email(item):
     <body>
       <div class="card">
         <span class="badge">🚀 Allonssy Autopilot Growth • Day {item['day']} of {len(SCHEDULE)}</span>
-        <h2>Your Daily Growth Dispatch</h2>
-        <p style="color: #64748b; font-size: 14px; margin-bottom: 20px;">Today's 1080p merchant marketing video &amp; TikTok dispatch:</p>
+        <h2>Today's Action: Post to {item['target']}</h2>
+        <p style="color: #64748b; font-size: 14px; margin-bottom: 20px;">{safe_desc}</p>
 
-        <!-- PART 1: VIDEO -->
         <div class="section-box">
-          <span class="badge badge-video">🎬 Action 1: Upload Video to TikTok, Instagram Reels & Shorts</span>
-          <h3>{video_info['title']}</h3>
-          <p style="font-size: 13px; color: #475569;">Your 1080x1920 video is rendered and ready to post:</p>
-          
-          <div style="text-align: center; margin: 15px 0;">
-            <a href="{video_web_url}" class="btn" style="background: #0F766E;" target="_blank">
-              📥 1-Tap Download Video (Instant MP4)
-            </a>
-            <a href="{CREATOR_HUB_URL}" class="btn btn-sub" target="_blank">
-              🌐 Open Mobile Creator Hub
+          <span class="badge badge-reddit">🤖 Action Required: {item['target']}</span>
+          <p style="font-size: 13px; color: #475569; margin: 8px 0;">
+            Required Flair: <span class="flair-pill">{safe_flair}</span>
+          </p>
+
+          <div style="text-align: center; margin: 16px 0;">
+            <a href="{submit_url}" class="btn" target="_blank">
+              🚀 1-Click Open Pre-Filled Reddit Post
             </a>
           </div>
 
-          <div style="background: #fdf2f8; border-radius: 6px; padding: 10px; margin: 10px 0; font-size: 12px; color: #831843;">
-            📱 <strong>Upload Targets:</strong> <strong>TikTok</strong> • <strong>Instagram Reels</strong> • <strong>YouTube Shorts</strong><br>
-            <em>(Post this single 9:16 vertical video across all platforms in under 90 seconds!)</em>
-          </div>
+          <p style="font-size: 13px; font-weight: bold; color: #0f172a; margin-top: 14px; margin-bottom: 4px;">Title:</p>
+          <div class="preview">{safe_title}</div>
 
-          <p style="font-size: 13px; font-weight: bold; color: #0f172a; margin-top: 12px; margin-bottom: 4px;">Copy-Paste Caption & Hashtags:</p>
-          <div class="caption-code">{video_info['caption']} #reels #explorepage</div>
+          <p style="font-size: 13px; font-weight: bold; color: #0f172a; margin-top: 14px; margin-bottom: 4px;">Body:</p>
+          <div class="preview">{safe_body}</div>
         </div>
 
         <div class="footer">
@@ -306,27 +297,12 @@ def send_post_email(item):
     </html>
     """
 
-    attachments = []
-    if os.path.exists(video_info.get("path", "")):
-        try:
-            with open(video_info["path"], "rb") as f:
-                b64_content = base64.b64encode(f.read()).decode("utf-8")
-            attachments.append({
-                "filename": video_info["name"],
-                "content": b64_content
-            })
-            print(f"📎 Attached {video_info['name']} directly to email.")
-        except Exception as e:
-            print(f"Attachment error: {e}")
-
     payload = {
         "from": f"{SENDER_NAME} <{SENDER_EMAIL}>",
         "to": [TO_EMAIL],
-        "subject": f"🔥 Allonssy Growth Day {item['day']}: 🎬 Video Attached + 🤖 {item['target']} Post!",
+        "subject": f"🔥 Allonssy Growth Day {item['day']}: 🤖 {item['target']} Post Ready!",
         "html": html_content
     }
-    if attachments:
-        payload["attachments"] = attachments
 
     headers = {
         "Authorization": f"Bearer {RESEND_API_KEY}",
