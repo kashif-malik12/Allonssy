@@ -23,13 +23,17 @@ ROOT_DIR = Path(__file__).resolve().parent.parent
 if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
 
-from marketing.auto_video_generator import build_video
-
 # Safe dynamic secret resolution (never hardcoded)
+SUPABASE_ENV = Path.home() / "supabase-project" / ".env"
+ALLONSSY_ENV = ROOT_DIR / ".env"
 TRADISTER_ENV = r"E:\Gdrive\1Business\1a Tradister IT SASU\tradister-finops-cloud\.env"
-CONFIG = dotenv_values(TRADISTER_ENV) if os.path.exists(TRADISTER_ENV) else {}
 
-RESEND_API_KEY = os.environ.get("RESEND_API_KEY") or CONFIG.get("RESEND_API_KEY")
+CONFIG = {}
+for env_path in (SUPABASE_ENV, ALLONSSY_ENV, Path(TRADISTER_ENV)):
+    if env_path.exists():
+        CONFIG.update(dotenv_values(str(env_path)))
+
+RESEND_API_KEY = os.environ.get("RESEND_API_KEY") or CONFIG.get("RESEND_API_KEY") or CONFIG.get("SMTP_PASS")
 SENDER_EMAIL = os.environ.get("OUTREACH_SENDER_EMAIL") or CONFIG.get("OUTREACH_SENDER_EMAIL") or "kashif@tradister-cloud.com"
 SENDER_NAME = "Allonssy Daily Growth"
 TO_EMAIL = "ali.kashifmalik@gmail.com"
@@ -229,9 +233,6 @@ def send_post_email(item):
     if not RESEND_API_KEY:
         print("ERROR: RESEND_API_KEY is not configured.")
         return False
-
-    print(f"🎬 Generating video asset for Day {item['day']}...")
-    build_video(day=item["day"])
 
     # Pre-filled Reddit submission link
     reddit_params = {

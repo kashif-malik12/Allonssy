@@ -1,9 +1,7 @@
 name: Allonssy Daily Autopilot Growth Engine
 
 on:
-  schedule:
-    # Runs daily at 09:00 UTC (10:00 AM Central European Time)
-    - cron: '0 9 * * *'
+  # Managed by VPS crontab at 09:00 UTC daily (manual trigger kept for on-demand runs)
   workflow_dispatch:
 
 permissions:
