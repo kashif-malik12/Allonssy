@@ -14,7 +14,7 @@ if [[ "$1" == "--deploy" ]]; then
 fi
 
 VPS_USER="deploy"
-VPS_HOST="87.106.13.170"
+VPS_HOST="home-web"
 VPS_PATH="/var/www/local_social_web"
 
 ENV_FILE="$(dirname "$0")/../.env.local"
@@ -54,10 +54,10 @@ fi
 
 echo "Web build complete."
 
-# Deploy to VPS
+# Deploy to VPS (preserve cron-generated HTML, restaurant_web, merchants, reels, etc.)
 if [ "$DEPLOY" = true ]; then
   echo "Deploying to ${VPS_USER}@${VPS_HOST}:${VPS_PATH}..."
-  ssh "${VPS_USER}@${VPS_HOST}" "rm -rf ${VPS_PATH}/*"
+  ssh "${VPS_USER}@${VPS_HOST}" "rm -rf ${VPS_PATH}/assets ${VPS_PATH}/canvaskit ${VPS_PATH}/icons ${VPS_PATH}/.well-known ${VPS_PATH}/index.html ${VPS_PATH}/flutter.js ${VPS_PATH}/flutter_bootstrap.js ${VPS_PATH}/flutter_service_worker.js ${VPS_PATH}/main.dart.js ${VPS_PATH}/manifest.json ${VPS_PATH}/version.json ${VPS_PATH}/.last_build_id ${VPS_PATH}/firebase-messaging-sw.js ${VPS_PATH}/firebase-messaging-sw.js.template"
   scp -r build/web/. "${VPS_USER}@${VPS_HOST}:${VPS_PATH}/"
   # Remove template file from server (not needed at runtime)
   ssh "${VPS_USER}@${VPS_HOST}" "rm -f ${VPS_PATH}/firebase-messaging-sw.js.template"
