@@ -63,8 +63,8 @@ tar -C "/var/www" --exclude='.git' -czf "${BACKUP_TMP_DIR}/allonssy/allonssy_web
 
 # 3. Package Tradister (excluding redundant local PHP backups)
 echo "--> Bundling Tradister Compte & Tradister Plan..."
-tar -C "${HOME}" --exclude='tradister-compte/backups' --exclude='.git' -czf "${BACKUP_TMP_DIR}/tradister/tradister_compte_${TIMESTAMP}.tar.gz" tradister-compte
-tar -C "${HOME}" --exclude='.git' -czf "${BACKUP_TMP_DIR}/tradister/tradister_plan_${TIMESTAMP}.tar.gz" tradister-plan
+tar -C "${HOME}/projects/tradister" --exclude='compte/backups' --exclude='.git' -czf "${BACKUP_TMP_DIR}/tradister/tradister_compte_${TIMESTAMP}.tar.gz" compte
+tar -C "${HOME}/projects/tradister" --exclude='.git' -czf "${BACKUP_TMP_DIR}/tradister/tradister_plan_${TIMESTAMP}.tar.gz" plan
 
 # 4. Upload to Cloudflare R2 using rclone
 echo "--> Syncing to Cloudflare R2 bucket: allonssy-backups..."
@@ -73,8 +73,8 @@ echo "--> Syncing to Cloudflare R2 bucket: allonssy-backups..."
 
 # Direct mirror of full Tradister folders (uncompressed & fully browsable in R2)
 echo "--> Syncing complete Tradister folders directly to Cloudflare R2..."
-/home/deploy/bin/rclone sync "${HOME}/tradister-compte" "r2:allonssy-backups/tradister/tradister-compte" --exclude 'backups/**' --exclude '.git' --stats 10s
-/home/deploy/bin/rclone sync "${HOME}/tradister-plan" "r2:allonssy-backups/tradister/tradister-plan" --exclude '.git' --stats 10s
+/home/deploy/bin/rclone sync "${HOME}/projects/tradister/compte" "r2:allonssy-backups/tradister/tradister-compte" --exclude 'backups/**' --exclude '.git' --stats 10s
+/home/deploy/bin/rclone sync "${HOME}/projects/tradister/plan" "r2:allonssy-backups/tradister/tradister-plan" --exclude '.git' --stats 10s
 
 # Keep a "latest" copy in R2 root
 /home/deploy/bin/rclone sync -L "${BACKUP_TMP_DIR}/" "r2:allonssy-backups/latest/" --stats 10s

@@ -108,7 +108,7 @@ def main() -> int:
     smtp_pass = env.get("SMTP_PASS")
     sender = env.get("SMTP_ADMIN_EMAIL", "hello@allonssy.com")
     sender_name = env.get("SMTP_SENDER_NAME", "Allonssy")
-    recipient = os.environ.get("ALERT_EMAIL_TO", "ali.kashifmalik@gmail.com")
+    recipient = os.environ.get("ALERT_EMAIL_TO", "kashif@tradister.com")
 
     missing = [
         name

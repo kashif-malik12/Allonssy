@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 from __future__ import annotations
 
+import datetime
 import os
 import shutil
 import smtplib
@@ -14,10 +15,30 @@ HOME = Path.home()
 SUPABASE_ENV = HOME / "supabase-project" / ".env"
 STATE_DIR = HOME / "monitoring"
 STATE_FILE = STATE_DIR / "critical_alert_state.txt"
+LOG_FILE = STATE_DIR / "critical_alert.log"
 COOLDOWN_SECONDS = int(os.environ.get("ALERT_COOLDOWN_SECONDS", "1800"))
 DISK_THRESHOLD = int(os.environ.get("ALERT_DISK_PERCENT", "90"))
-RECIPIENT = os.environ.get("ALERT_EMAIL_TO", "ali.kashifmalik@gmail.com")
+RECIPIENT = os.environ.get("ALERT_EMAIL_TO", "kashif@tradister.com")
 FORCE_ALERT = os.environ.get("FORCE_ALERT", "0") == "1"
+
+
+def get_cet_timestamp() -> str:
+    now_cet = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(hours=1)
+    return now_cet.strftime("%Y-%m-%d %H:%M:%S CET")
+
+
+def log_msg(msg: str) -> None:
+    print(f"[{get_cet_timestamp()}] {msg}")
+
+
+def rotate_log_if_needed() -> None:
+    try:
+        if LOG_FILE.exists() and LOG_FILE.stat().st_size > 2 * 1024 * 1024:
+            lines = LOG_FILE.read_text(encoding="utf-8", errors="replace").splitlines()
+            if len(lines) > 2000:
+                LOG_FILE.write_text("\n".join(lines[-2000:]) + "\n", encoding="utf-8")
+    except Exception:
+        pass
 
 
 def read_env(path: Path) -> dict[str, str]:
@@ -34,25 +55,51 @@ def read_env(path: Path) -> dict[str, str]:
 
 
 def run(command: list[str]) -> tuple[int, str]:
-    result = subprocess.run(
-        command,
-        check=False,
-        capture_output=True,
-        text=True,
-        timeout=30,
-    )
-    output = ((result.stdout or "") + (result.stderr or "")).strip()
-    return result.returncode, output
+    try:
+        result = subprocess.run(
+            command,
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        output = ((result.stdout or "") + (result.stderr or "")).strip()
+        return result.returncode, output
+    except Exception as exc:
+        return 1, str(exc)
 
 
-def check_url(url: str, expected: set[int]) -> str | None:
-    code, output = run(
-        ["curl", "-k", "-L", "-s", "-o", "/dev/null", "-w", "%{http_code}", "--max-time", "20", url]
-    )
-    status = output.strip() if output else "000"
-    if code != 0 or not status.isdigit() or int(status) not in expected:
-        return f"url check failed: {url} -> {status}"
-    return None
+def check_url(url: str, expected: set[int], retries: int = 2) -> str | None:
+    last_status = "000"
+    for attempt in range(retries + 1):
+        code, output = run(
+            ["curl", "-k", "-L", "-s", "-o", "/dev/null", "-w", "%{http_code}", "--max-time", "15", url]
+        )
+        status = output.strip() if output else "000"
+        if code == 0 and status.isdigit() and int(status) in expected:
+            return None
+        last_status = status
+        if attempt < retries:
+            time.sleep(3)
+
+    # If external check failed, verify if local Caddy / Kong web service is actually running
+    if "app.allonssy.com" in url:
+        code_local, out_local = run(
+            ["curl", "-s", "-o", "/dev/null", "-w", "%{http_code}", "--max-time", "5", "-H", "Host: app.allonssy.com", "http://127.0.0.1/"]
+        )
+        if code_local == 0 and out_local.strip() in ("200", "308"):
+            log_msg(f"Notice: external check for {url} returned {last_status}, but local Caddy web server is healthy and responding.")
+            return None
+
+    if "supabase.allonssy.com" in url:
+        code_local, out_local = run(
+            ["curl", "-s", "-o", "/dev/null", "-w", "%{http_code}", "--max-time", "5", "http://127.0.0.1:8000/"]
+        )
+        if code_local == 0 and out_local.strip() in ("401", "200"):
+            log_msg(f"Notice: external check for {url} returned {last_status}, but local Kong gateway is healthy.")
+            return None
+
+    return f"url check failed after {retries+1} attempts: {url} -> {last_status}"
 
 
 def docker_issues() -> list[str]:
@@ -74,6 +121,14 @@ def docker_issues() -> list[str]:
         "supabase-storage",
         "supabase-rest",
         "supabase-edge-functions",
+        "french-tender-automator-db-1",
+        "french-tender-automator-backend-1",
+        "french-tender-automator-frontend-1",
+        "french-tender-automator-worker-1",
+        "tradister-plan",
+        "tradister-compte",
+        "host-caddy",
+        "cloudflared",
     }
     present = {line.partition("|")[0] for line in output.splitlines() if line.strip()}
     missing = sorted(required - present)
@@ -98,6 +153,10 @@ def collect_issues() -> list[str]:
         check_url("https://app.allonssy.com", {200}),
         check_url("https://supabase.allonssy.com", {401}),
         check_url("https://supabase.allonssy.com/storage/v1/status", {200}),
+        check_url("https://tradister.com", {200}),
+        check_url("https://plan.tradister.com", {200}),
+        check_url("https://compte.tradister.com", {200}),
+        check_url("https://tenders.tradister.com/api/health", {200}),
     ]:
         if possible:
             issues.append(possible)
@@ -132,7 +191,7 @@ def send_email(issues: list[str]) -> None:
     if not smtp_host or not smtp_user or not smtp_pass:
         raise SystemExit("missing SMTP config")
 
-    body = "Critical server alert\n\n" + "\n".join(f"- {item}" for item in issues)
+    body = f"Critical server alert ({get_cet_timestamp()})\n\n" + "\n".join(f"- {item}" for item in issues)
     msg = EmailMessage()
     msg["Subject"] = "Allonssy critical server alert"
     msg["From"] = f"{sender_name} <{sender}>"
@@ -145,19 +204,22 @@ def send_email(issues: list[str]) -> None:
 
 
 def main() -> int:
+    rotate_log_if_needed()
     now = int(time.time())
     issues = collect_issues()
     if FORCE_ALERT:
         issues = issues or ["forced test alert"]
     if not issues:
-        print("no critical issues")
+        log_msg("no critical issues (all services healthy)")
         return 0
+    for issue in issues:
+        log_msg(f"ALERT TRIGGER: {issue}")
     if not should_send(now):
-        print("issues detected but cooldown active")
+        log_msg("issues detected but cooldown active")
         return 0
     send_email(issues)
     mark_sent(now)
-    print(f"sent critical alert to {RECIPIENT}")
+    log_msg(f"sent critical alert to {RECIPIENT}")
     return 0
 
 

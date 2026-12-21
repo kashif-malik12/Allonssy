@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+umask 077
 
 BASE_DIR="${HOME}/supabase-project"
 BACKUP_ROOT="${HOME}/backups/supabase"
@@ -29,6 +30,18 @@ docker exec supabase-db pg_dump -U postgres -d postgres -Fc \
 # Compute SHA-256 for tamper-evidence
 sha256sum "${WORK_DIR}/db/postgres.dump" > "${WORK_DIR}/db/postgres.dump.sha256"
 
+docker exec supabase-db pg_dumpall -U supabase_admin --globals-only --no-role-passwords \
+  > "${WORK_DIR}/db/globals.sql"
+test -s "${WORK_DIR}/db/globals.sql"
+
+# Supabase manages this wrapper outside the normal pg_dump function entries.
+docker exec supabase-db psql -XAt -v ON_ERROR_STOP=1 -U supabase_admin -d postgres \
+  -c "SELECT pg_get_functiondef(to_regprocedure('graphql_public.graphql(text,text,jsonb,jsonb)')) || ';' WHERE to_regprocedure('graphql_public.graphql(text,text,jsonb,jsonb)') IS NOT NULL" \
+  > "${WORK_DIR}/db/graphql-wrapper.sql"
+docker exec supabase-db psql -XAt -v ON_ERROR_STOP=1 -U supabase_admin -d postgres \
+  -c 'SHOW shared_preload_libraries' > "${WORK_DIR}/db/preload-libraries.txt"
+
+
 # 2. Dedicated French POS Fiscal Audit Backup (Article L. 102 B LPF - 6-Year Retention)
 echo "[$(date -u +%FT%TZ)] extracting POS fiscal tables for legal archive..."
 docker exec supabase-db pg_dump -U postgres -d postgres \
@@ -43,7 +56,7 @@ sha256sum "${FISCAL_DIR}/fiscal_pos_${TIMESTAMP}.sql.gz" > "${FISCAL_DIR}/fiscal
 
 # 3. Storage & Config Backup
 tar -C "${BASE_DIR}" -czf "${WORK_DIR}/storage/storage.tar.gz" volumes/storage
-tar -C "${BASE_DIR}" -czf "${WORK_DIR}/config/config.tar.gz" .env docker-compose.yml volumes/functions
+tar -C "${BASE_DIR}" -czf "${WORK_DIR}/config/config.tar.gz" .env docker-compose.yml volumes/functions volumes/db/realtime.sql volumes/db/pooler.sql volumes/db/logs.sql volumes/db/jwt.sql volumes/db/roles.sql volumes/db/_supabase.sql volumes/db/webhooks.sql
 
 # 4. Manifest
 cat > "${WORK_DIR}/manifest.txt" <<EOM
