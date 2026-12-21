@@ -31,7 +31,7 @@
   - `royalfood.allonssy.com`, `*.allonssy.com` → `/var/www/local_social_web/restaurant_web`
   - `supabase.allonssy.com` → `supabase-kong` (`127.0.0.1:8000`)
   - Crawler OpenGraph previews → `/home/deploy/bin/seo_prerender.py` (`127.0.0.1:8088`)
-- **Control Room Docs:** `F:\Dev Projects\Web Deploy Hyper V Projects\README.md` (read before server/Caddy/Docker changes).
+- **Control Room Docs:** `F:\Dev Projects\Home-Web-Ops\AGENTS.md` (read before server/Caddy/Docker changes).
 
 ---
 
