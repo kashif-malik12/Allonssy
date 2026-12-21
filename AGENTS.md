@@ -5,7 +5,7 @@
 > - **Do NOT create any new `.md` files** in this repository (`NOTES.md` is only the pointer/rules file).
 > - **Local-first workflow (Git + Deploy):** Make and verify all updates locally in `F:\Dev Projects\Allonssy\` first. Do **not** push to `main` or deploy to `home-web` until tested and explicitly approved.
 
-**Last updated:** `2026-12-21` · **Version:** `1.3.3+11` · **Local root:** `F:\Dev Projects\Allonssy\` · **GitHub:** `https://github.com/kashif-malik12/allonssy.git` (`main`, HEAD baseline `9d6e709`) · **Status:** **LIVE (App + Web)**
+**Last updated:** `2026-12-21` · **Version:** `1.3.3+11` · **Local root:** `F:\Dev Projects\Allonssy\` · **GitHub:** `https://github.com/kashif-malik12/Allonssy.git` (`main`) · **Status:** **LIVE (App + Web)**
 
 ---
 
@@ -96,12 +96,14 @@
 ---
 
 ## 6. Current Project Status & Maintenance Backlog (`2026-12-21`)
-- **Live & Synced:** VM code (`restaurant_web/`, `professional_web/`, `muse/`, `marketing/`, `supabase/migrations/` through `20261219200000`, Flutter admin/moderation/i18n updates) was synced locally on `2026-12-21` (`48af56e`), control-room path updated to `Home-Web-Ops` (`9d6e709`), and 4 newer live ops scripts from `home-web:/home/deploy/bin/` (`backup_supabase_vps.sh`, `backup_to_cloudflare_r2.sh`, `critical_server_alert.py`, `daily_server_summary.py`) were synced into `scripts/`.
-- **Live Verification (`home-web`, `2026-12-21`):** `/var/www/local_social_web/{restaurant_web/src,professional_web,accueil.html,app_version.json,merchants/index.html}` matches local `main`. `/home/deploy/projects/allonssy/` has older copies of several files than local `main` (expected — GitHub `main` is source of truth).
+- **Live & Synced:** VM code (`restaurant_web/`, `professional_web/`, `muse/`, `marketing/`, `supabase/migrations/` through `20261219200000`, Flutter admin/moderation/i18n updates) was synced locally on `2026-12-21` (`48af56e`), control-room path updated to `Home-Web-Ops` (`9d6e709`), and 4 newer live ops scripts from `home-web:/home/deploy/bin/` (`backup_supabase_vps.sh`, `backup_to_cloudflare_r2.sh`, `critical_server_alert.py`, `daily_server_summary.py`) were synced into `scripts/` (`e4792e7`).
+- **Completed Maintenance (`2026-12-21`):**
+  - Git remote URL updated to `https://github.com/kashif-malik12/Allonssy.git`.
+  - Local backups refreshed from `home-web` via `scripts/sync_backups_from_vps.ps1` (fixed trailing-backslash `scp` bug): `backups_external/latest/manifest.txt` is now **`2026-12-21T03-15-01Z`** (`web-hosting-01`), `fiscal_archives/2026-12/` synced through `2026-12-21T03-15-01Z`, and `backups_external/tradister/{compte,plan}` synced (`compte/backups/evidence-review.json` skipped due to remote `Permission denied`).
+- **Live Verification (`home-web`, `2026-12-21`):** `/var/www/local_social_web/{restaurant_web/src,professional_web,accueil.html,app_version.json,merchants/index.html}` and all 3 Supabase Edge Functions (`push-dispatch`, `admin-delete-user`, `admin-user-auth`) match local `main`. `/home/deploy/projects/allonssy/` has older copies of several files than local `main` (expected — GitHub `main` is source of truth).
 - **Known Drift / Cleanup Items (non-blocking):**
   - `home-web:/home/deploy/bin/seo_prerender.py` is **older** than local `scripts/seo_prerender.py` (lacks JSON-LD/sitemap/robots and contains a hardcoded fallback anon JWT) — do not overwrite local with the VM copy; consider redeploying the env-driven local version when updating `seo_prerender`.
   - `home-web:/home/deploy/bin/audit_and_polish_catalog.py` is slightly older than local (missing `auto_sync_disabled` and `restaurant_store_id IS NULL` guards).
-  - `web/app_version.json` reports **`web: 1.3.3+11`**, while **`android` and `ios` are still listed as `1.3.2` build `10`** — align when cutting/verifying the next mobile store release.
-  - `backups_external/latest/manifest.txt` local snapshot is dated **`2026-11-22`** (legacy `ubuntu` host, pre-Hyper-V cutover) — run `scripts/sync_backups_from_vps.ps1` to pull a fresh `home-web` snapshot locally.
-  - Local git branch `worktree-agent-a53c81ca` (`b080fb6`) is 87 commits behind `main` (can be pruned once confirmed unneeded).
+  - `web/app_version.json` intentionally keeps **`web: 1.3.3+11`** while **`android` and `ios` stay at `1.3.2` build `10`** (because `AppUpdateService` reads it live — bump mobile entries only once `1.3.3+11` is published to Google Play / App Store).
+  - Local git branch `worktree-agent-a53c81ca` (`b080fb6`) is behind `main` (can be pruned once confirmed unneeded).
   - Uncommitted/local scratch artifacts in root (`flutter_01..06.log`, `flutter_01.png`, `analyze_output.txt`, `web_build.log`) — ignored or clean up as needed.
