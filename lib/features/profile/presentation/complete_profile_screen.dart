@@ -63,6 +63,7 @@ class _CompleteProfileScreenState extends State<CompleteProfileScreen> {
   @override
   void initState() {
     super.initState();
+    _appLanguage = ProviderScope.containerOf(context, listen: false).read(appLocaleProvider.notifier).language;
     _loadProfile();
   }
 
@@ -180,12 +181,8 @@ class _CompleteProfileScreenState extends State<CompleteProfileScreen> {
         _businessType = profile['business_type'] as String?;
         _businessSubtype = profile['business_subtype'] as String?;
         _radiusKm = (profile['radius_km'] as int?) ?? 5;
-        _appLanguage = AppLanguage.fromCode(profile['app_language'] as String?);
+        _appLanguage = ProviderScope.containerOf(context, listen: false).read(appLocaleProvider.notifier).preferredLanguage(profile['app_language'] as String?);
       });
-
-      ProviderScope.containerOf(context)
-          .read(appLocaleProvider.notifier)
-          .setLanguage(_appLanguage);
 
       final zip = (profile['zipcode'] as String?)?.trim() ?? '';
       final city = (profile['city'] as String?)?.trim() ?? '';

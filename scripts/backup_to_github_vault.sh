@@ -45,11 +45,24 @@ if [ -f "${HOME}/backups/supabase/latest/manifest.txt" ]; then
   cp "${HOME}/backups/supabase/latest/manifest.txt" "${VAULT_DIR}/database/"
 fi
 
-# 5. Copy Tradister Applications (Clean source & configs, excluding sensitive envs/backups)
+# 5. Copy Tradister Applications (Clean source & configs, zero secrets)
 echo "--> Syncing Tradister Compte & Plan..."
 mkdir -p "${VAULT_DIR}/tradister"
-rsync -a --delete --exclude='backups/' --exclude='.git/' --exclude='*.env*' --exclude='*secret*' "${HOME}/tradister-compte" "${VAULT_DIR}/tradister/"
-rsync -a --delete --exclude='.git/' --exclude='*.env*' --exclude='*secret*' "${HOME}/tradister-plan" "${VAULT_DIR}/tradister/"
+rm -rf "${VAULT_DIR}/tradister/tradister-compte" "${VAULT_DIR}/tradister/tradister-plan"
+RSYNC_SECRET_EXCLUDES=(
+  --exclude='.git/'
+  --exclude='.env'
+  --exclude='.env.*'
+  --exclude='*.env'
+  --exclude='secrets.php'
+  --exclude='*secrets*.php'
+  --exclude='*.pem'
+  --exclude='*.key'
+  --exclude='*.p12'
+  --exclude='credentials*.json'
+)
+rsync -a --delete --exclude='backups/' "${RSYNC_SECRET_EXCLUDES[@]}" "${HOME}/projects/tradister/compte" "${VAULT_DIR}/tradister/"
+rsync -a --delete "${RSYNC_SECRET_EXCLUDES[@]}" "${HOME}/projects/tradister/plan" "${VAULT_DIR}/tradister/"
 
 # 6. Documentation Manifest
 cat > "${VAULT_DIR}/README.md" <<EOF
@@ -69,9 +82,24 @@ docker exec -i supabase-db pg_restore -U postgres -d postgres -c < database/post
 \`\`\`
 EOF
 
-# 7. Commit and Push to Private GitHub Vault
+# 7. Pre-Commit Secret Verification & Push to Private GitHub Vault
 cd "${VAULT_DIR}"
 git add -A
+
+# Abort immediately if any sensitive file or raw secret pattern is staged
+if git diff --cached --name-only | grep -qE '(^|/)(\.env(\..*)?|.*secrets.*\.php|.*\.(pem|key|p12))$'; then
+  echo "[ABORT] Sensitive file detected in staged changes! Refusing to commit/push." >&2
+  git reset -q
+  exit 1
+fi
+
+if git diff --cached --diff-filter=ACM -U0 | grep -E '^\+' | grep -qvE '^\+\+\+' && \
+   git diff --cached --diff-filter=ACM -U0 | grep -E '^\+' | grep -vE '^\+\+\+' | grep -qE '(re_[A-Za-z0-9_]{20,}|(sk|pk)_(live|test)_[A-Za-z0-9]{16,}|gh[pousr]_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}|cfut_[A-Za-z0-9_]{20,}|-----BEGIN [A-Z ]*PRIVATE KEY-----|(RESEND_API_KEY|CRON_SECRET|GEMINI_API_KEY|CLOUDFLARE_API_KEY|APOLLO_API_KEY|BUFFER_ACCESS_TOKEN|WEBHOOK_SECRET)\s*=\s*['\''"]?[A-Za-z0-9+/=._-]{16,})'; then
+  echo "[ABORT] Raw secret pattern detected in staged diff! Refusing to commit/push." >&2
+  git reset -q
+  exit 1
+fi
+
 if git diff --staged --quiet; then
   echo "--> No changes detected since last backup. Everything up to date."
 else

@@ -1,0 +1,14 @@
+// Standard #1 uses each listing's business category. Examples only appear on pro-preview.
+export const themes={
+ home_trades:['Artisans','Home trades','#84401f','#f4e3d1','Atelier Orme','Demander un devis','Request a quote','M16 53 60 14l44 39M26 48v53h68V48M50 101V68h20v33','Rénovation intérieure|Menuiserie|Entretien','Interior renovation|Carpentry|Maintenance'],
+ health_medical:['Santé','Healthcare','#13615a','#d5ede6','Cabinet Aube','Appeler le cabinet','Call the practice','M46 15h28v31h31v28H74v31H46V74H15V46h31Z','Consultations|Prévention|Suivi','Consultations|Preventive care|Follow-up care'],
+ professional_legal:['Conseil et droit','Professional & legal','#253e67','#e0e6f4','Ligne Conseil','Demander un rendez-vous','Request a consultation','M60 14v88M28 103h64M20 33h80M32 33 12 74h40L32 33M88 33 68 74h40L88 33M12 74q20 25 40 0M68 74q20 25 40 0','Conseil|Accompagnement|Analyse de dossiers','Consultations|Advisory support|Case review'],
+ auto_mobility:['Automobile','Automotive','#244d60','#d9e7ea','Garage Horizon','Appeler le garage','Call the garage','M16 81V57l14-29h60l14 29v24ZM16 55h88M29 68h14M77 68h14M26 81v13h12V81M82 81v13h12V81','Diagnostic|Révision|Réparation','Diagnostics|Servicing|Repairs'],
+ beauty_personal_care:['Beauté et bien-être','Beauty & wellness','#843955','#f2dfe5','Maison Lilas','Prendre rendez-vous','Call to book','M60 103Q12 56 60 12Q108 56 60 103ZM60 103Q15 106 9 44L38 57M60 103Q105 106 111 44L82 57','Coupe|Coloration|Soins','Haircuts|Colour|Treatments'],
+ education_fitness:['Formation et sport','Education & fitness','#38582c','#e3edcc','Studio Élan','Se renseigner','Enquire by phone','M60 35Q40 17 10 24V91Q40 84 60 102Q80 84 110 91V24Q80 17 60 35V102M25 42l20 5M75 47l20-5','Cours individuels|Ateliers|Coaching','Private sessions|Workshops|Coaching'],
+ b2b_industry:['Entreprises et industrie','Business & industry','#513b78','#e6e1f3','Forma Solutions','Parler à un conseiller','Talk to an adviser','M60 11 105 36v49L60 110 15 85V36ZM15 36l45 25 45-25M60 61v49M38 24l45 25v23','Audit|Intégration|Assistance','Assessment|Integration|Support']
+};
+export const specialties={
+ doctors:'Médecin|Doctor',clinics:'Clinique|Clinic',pharmacies:'Pharmacie|Pharmacy',therapists:'Thérapeute|Therapist',lawyers:'Avocat|Lawyer',notaries:'Notaire|Notary',accountants:'Expertise comptable|Accounting',consultants:'Conseil|Consulting',electricians:'Électricité|Electrical services',plumbers:'Plomberie|Plumbing',construction:'Construction|Construction',maintenance:'Entretien|Maintenance',garages:'Garage|Garage',dealers:'Concession automobile|Car dealership',mechanics:'Mécanique|Mechanic',salons:'Salon|Salon',barbers:'Barbier|Barber',spas:'Spa|Spa',tutors:'Soutien scolaire|Tutoring',driving_schools:'Auto-école|Driving school',gyms:'Salle de sport|Gym',trainers:'Coaching|Coaching',manufacturing:'Fabrication|Manufacturing',it_services:'Informatique|IT services',wholesale:'Commerce de gros|Wholesale'
+};
+

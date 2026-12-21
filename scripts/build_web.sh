@@ -39,6 +39,9 @@ echo "Generated $OUTPUT"
 flutter build web \
   --dart-define=FIREBASE_WEB_API_KEY="${FIREBASE_WEB_API_KEY}"
 
+# Keep the old URL available for browsers updating a cached Flutter worker.
+cp scripts/retire_flutter_worker.js build/web/flutter_service_worker.js
+
 # Ensure index.html is present in build output (Flutter can omit it in some cases)
 if [ ! -f "build/web/index.html" ]; then
   sed 's|\$FLUTTER_BASE_HREF|/|g' web/index.html > build/web/index.html

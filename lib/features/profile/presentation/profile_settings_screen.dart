@@ -1,4 +1,7 @@
 import 'package:flutter/material.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+import '../../moderation/presentation/restaurant_console.dart';
+import '../../moderation/presentation/professional_console.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../core/localization/app_localizations.dart';
@@ -30,11 +33,33 @@ class ProfileSettingsScreen extends StatefulWidget {
 class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
   late AppSettings _settings;
   bool _saving = false;
+  bool _ownsRestaurant = false;
+  bool _ownsProfessional = false;
+
+  Future<void> _checkProfessional() async {
+    try {
+      final result = await Supabase.instance.client.rpc('my_professionals_exist');
+      if (mounted && result == true) setState(() => _ownsProfessional = true);
+    } catch (_) {
+      // The settings screen remains usable when the directory is offline.
+    }
+  }
+
+  Future<void> _checkRestaurant() async {
+    try {
+      final result = await Supabase.instance.client.rpc('my_restaurants_exist');
+      if (mounted && result == true) setState(() => _ownsRestaurant = true);
+    } catch (_) {
+      // Restaurant management is optional.
+    }
+  }
 
   @override
   void initState() {
     super.initState();
     _settings = AppSettingsService.loadCurrentSettings();
+    _checkRestaurant();
+    _checkProfessional();
   }
 
   Future<void> _updateSetting(String key, bool enabled) async {
@@ -121,6 +146,30 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
           child: ListView(
             padding: const EdgeInsets.all(16),
             children: [
+              if (_ownsProfessional)
+                Card(child: ListTile(
+                  leading: const Icon(Icons.business_outlined),
+                  title: Text(l10n.isFrench ? 'Mes fiches professionnelles' : 'My professional listings'),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(
+                    builder: (_) => Scaffold(
+                      appBar: AppBar(title: Text(l10n.isFrench ? 'Mes fiches professionnelles' : 'My professional listings')),
+                      body: const ProfessionalConsole(),
+                    ),
+                  )),
+                )),
+              if (_ownsRestaurant)
+                Card(child: ListTile(
+                  leading: const Icon(Icons.restaurant),
+                  title: Text(l10n.isFrench ? 'Mes restaurants' : 'My restaurants'),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(
+                    builder: (_) => Scaffold(
+                      appBar: AppBar(title: Text(l10n.isFrench ? 'Mes restaurants' : 'My restaurants')),
+                      body: const RestaurantConsole(),
+                    ),
+                  )),
+                )),
               _buildSettingsCard(
                 context: context,
                 title: l10n.tr('playback'),

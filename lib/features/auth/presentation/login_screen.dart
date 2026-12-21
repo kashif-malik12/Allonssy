@@ -501,17 +501,17 @@ class _LegalFooter extends StatelessWidget {
       children: [
         GestureDetector(
           onTap: () => context.push('/about'),
-          child: const Text('About Us', style: linkStyle),
+          child: Text(context.l10n.isFrench ? 'À propos' : 'About Us', style: linkStyle),
         ),
         const Text('·', style: sepStyle),
         GestureDetector(
           onTap: () => context.push('/terms'),
-          child: const Text('Terms & Conditions', style: linkStyle),
+          child: Text(context.l10n.isFrench ? 'Conditions d’utilisation' : 'Terms & Conditions', style: linkStyle),
         ),
         const Text('·', style: sepStyle),
         GestureDetector(
           onTap: () => context.push('/privacy'),
-          child: const Text('Privacy Policy', style: linkStyle),
+          child: Text(context.l10n.isFrench ? 'Confidentialité' : 'Privacy Policy', style: linkStyle),
         ),
       ],
     );

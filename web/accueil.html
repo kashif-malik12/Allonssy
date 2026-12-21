@@ -1,0 +1,739 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<script>
+if (/^#(?:access_token=|error=|type=|refresh_token=|\/)/.test(location.hash)) {
+  location.replace('/?auth_callback=1' + location.hash);
+}
+</script>
+<link rel="manifest" href="/manifest.json"><link rel="canonical" href="https://app.allonssy.com/">
+<meta property="og:locale" content="fr_FR">
+<meta property="og:title" content="Allonssy — Le réseau de votre quartier à Évry, Ris-Orangis et Grigny">
+<meta property="og:image" content="https://app.allonssy.com/quartier/counter.jpg">
+<meta name="color-scheme" content="light">
+<meta name="description" content="Allonssy — le réseau de votre quartier à Évry, Ris-Orangis et Grigny. Commerces, restaurants, services et marketplace sans commission dans l’agglomération Grand Paris Sud.">
+<link rel="icon" href="/favicon.svg">
+<title>Allonssy — Le réseau de votre quartier à Évry, Ris-Orangis et Grigny</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700;12..96,800&family=Public+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<style>
+:root{
+  --teal-950:#06332f; --teal-900:#0a4540; --teal:#0e6b62; --teal-soft:#e2f0ec;
+  --cream:#fff6e9; --cream-2:#ffefd6; --yellow:#ffc531; --yellow-2:#ffb300;
+  --ink:#14201d; --muted:#52635e; --line:#e7dcc8; --white:#fffdf8;
+  --radius:22px; --shadow:0 18px 44px rgba(6,51,47,.16);
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;font-family:"Public Sans",system-ui,sans-serif;color:var(--ink);background:var(--cream);line-height:1.55;-webkit-font-smoothing:antialiased;padding-bottom:calc(max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px)) + 76px)}
+@media(min-width:860px){body{padding-bottom:0}}
+h1,h2,h3{font-family:"Bricolage Grotesque","Public Sans",sans-serif;line-height:1.06;margin:0;letter-spacing:-.01em}
+p{margin:0}
+a{color:inherit}
+img{display:block;max-width:100%}
+.wrap{width:min(1160px,100% - 40px);margin-inline:auto}
+section{scroll-margin-top:84px}
+
+/* ---------- Nav ---------- */
+.nav{position:sticky;top:0;z-index:50;background:rgba(6,51,47,.96);backdrop-filter:blur(8px);color:var(--cream)}
+.nav-in{display:flex;align-items:center;gap:18px;min-height:64px}
+.logo{font-family:"Bricolage Grotesque",sans-serif;font-weight:800;font-size:1.55rem;letter-spacing:-.02em;text-decoration:none;display:flex;align-items:center;gap:9px}
+.logo .pin{width:30px;height:30px;border-radius:10px;background:var(--yellow);display:grid;place-items:center;flex:none}
+.logo .pin svg{width:17px;height:17px}
+.logo em{font-style:normal;color:var(--yellow);margin-left:-7px}
+.nav-links{display:none;gap:4px;margin-left:auto}
+.nav-links a{text-decoration:none;font-weight:600;font-size:.95rem;padding:10px 13px;border-radius:999px;color:#d8ebe5}
+.nav-links a:hover{background:rgba(255,255,255,.1);color:#fff}
+.nav-actions{margin-left:auto;display:flex;align-items:center;gap:12px}
+.language{background:transparent;color:inherit;border:1px solid #ffffff66;border-radius:99px;font:inherit;font-weight:700;font-size:.9rem;min-width:44px;min-height:44px;cursor:pointer}
+.language:hover{background:#ffffff1a}
+@media(min-width:1040px){.nav-links{display:flex}.nav-actions{margin-left:0}}
+@media(max-width:499px){
+  .nav-in{width:calc(100% - 24px);gap:6px}
+  .nav-in .logo{font-size:1.2rem}
+  .nav-actions{gap:6px}
+  .nav-actions .nav-cta{display:none}
+  .nav-actions .login{padding:8px 12px;min-height:44px}
+}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:9px;min-height:50px;padding:12px 22px;border-radius:999px;font-weight:800;font-size:1rem;text-decoration:none;border:2px solid transparent;transition:transform .15s ease,background .15s ease;cursor:pointer;text-align:center}
+.btn:active{transform:scale(.98)}
+.btn-yellow{background:var(--yellow);color:#3a2a00;box-shadow:0 8px 22px rgba(255,197,49,.35)}
+.btn-yellow:hover{background:var(--yellow-2)}
+.btn-ghost{border-color:rgba(255,246,233,.55);color:var(--cream);background:rgba(255,255,255,.06)}
+.btn-ghost:hover{border-color:var(--cream);background:rgba(255,255,255,.13)}
+.btn-teal{background:var(--teal);color:#fff}
+.btn-teal:hover{background:var(--teal-900)}
+.btn-small{min-height:42px;padding:8px 17px;font-size:.92rem}
+.btn svg{width:19px;height:19px;flex:none}
+
+/* ---------- Hero ---------- */
+.hero{background:radial-gradient(900px 520px at 88% -10%,#177a6e 0%,transparent 60%),radial-gradient(700px 480px at -12% 110%,#0d5a52 0%,transparent 55%),var(--teal-950);color:var(--cream);overflow:hidden}
+.hero-in{display:grid;gap:44px;padding:44px 0 58px}
+@media(min-width:960px){.hero-in{grid-template-columns:1.08fr .92fr;align-items:center;padding:72px 0 84px}}
+.mockup-pill{display:inline-flex;align-items:center;gap:8px;background:rgba(255,197,49,.14);border:1px solid rgba(255,197,49,.45);color:#ffd970;font-weight:700;font-size:.82rem;padding:7px 14px;border-radius:999px;margin-bottom:20px}
+.mockup-pill i{width:8px;height:8px;border-radius:50%;background:var(--yellow);flex:none}
+.hero h1{font-size:clamp(2.35rem,7.2vw,4.15rem);font-weight:800}
+.hero h1 .hl{color:var(--yellow)}
+.hero .sub{margin-top:20px;font-size:clamp(1.05rem,2.6vw,1.28rem);color:#cfe6de;max-width:34em}
+.hero-ctas{display:flex;flex-wrap:wrap;gap:12px;margin-top:30px}
+.hero-ctas .btn{flex:1 1 200px}
+@media(min-width:640px){.hero-ctas .btn{flex:0 1 auto}}
+.commerce-link{display:inline-flex;align-items:center;gap:7px;margin-top:18px;font-weight:700;color:#ffd970;text-decoration:none;padding:8px 2px;min-height:40px}
+.commerce-link:hover{text-decoration:underline}
+.hero-points{display:flex;flex-wrap:wrap;gap:8px 22px;margin-top:14px;color:#a9cdc2;font-weight:600;font-size:.94rem}
+.hero-points span{display:inline-flex;align-items:center;gap:7px}
+.hero-points svg{width:16px;height:16px;color:var(--yellow)}
+
+/* phone mockup */
+.phone-zone{position:relative;justify-self:center;width:min(340px,88vw)}
+.phone{background:#0b1f1c;border-radius:44px;padding:11px;box-shadow:0 34px 70px rgba(0,0,0,.45);transform:rotate(1.6deg)}
+.screen{background:var(--cream);border-radius:35px;overflow:hidden;color:var(--ink)}
+.screen-head{background:var(--teal-900);color:var(--cream);padding:20px 18px 16px}
+.screen-head .hello{font-size:.82rem;color:#a9cdc2;font-weight:600}
+.screen-head .town{font-family:"Bricolage Grotesque",sans-serif;font-weight:800;font-size:1.25rem;display:flex;align-items:center;gap:7px}
+.screen-head .town svg{width:17px;height:17px;color:var(--yellow)}
+.chips{display:flex;gap:7px;padding:14px 16px 4px;flex-wrap:wrap}
+.chip{font-size:.78rem;font-weight:700;padding:7px 12px;border-radius:999px;background:#fff;border:1.5px solid var(--line)}
+.chip.on{background:var(--teal);border-color:var(--teal);color:#fff}
+.feed{padding:12px 16px 18px;display:grid;gap:12px}
+.card{background:#fff;border:1px solid var(--line);border-radius:18px;overflow:hidden}
+.card img{width:100%;height:128px;object-fit:cover}
+.card-body{padding:12px 14px 14px}
+.card .tag{font-size:.7rem;font-weight:800;letter-spacing:.06em;text-transform:uppercase;color:var(--teal)}
+.card h3{font-size:1.02rem;margin:3px 0 2px}
+.card p{font-size:.86rem;color:var(--muted)}
+.card .meta{display:flex;justify-content:space-between;align-items:center;margin-top:9px;font-size:.8rem;font-weight:700}
+.badge{background:var(--cream-2);color:#8a5d00;padding:4px 10px;border-radius:999px}
+.badge.free{background:var(--teal-soft);color:var(--teal-900)}
+.mini-row{display:flex;gap:11px;align-items:center;padding:12px 14px}
+.mini-ico{width:42px;height:42px;border-radius:13px;background:var(--cream-2);display:grid;place-items:center;flex:none}
+.mini-ico svg{width:21px;height:21px;color:#9a6a00}
+.mini-row h3{font-size:.95rem}
+.mini-row p{font-size:.82rem;color:var(--muted)}
+.float-chip{position:absolute;background:#fff;color:var(--ink);font-weight:800;font-size:.85rem;padding:10px 15px;border-radius:999px;box-shadow:var(--shadow);display:flex;gap:8px;align-items:center;z-index:2}
+.float-chip svg{width:17px;height:17px;color:var(--teal)}
+.fc1{top:-16px;left:-16px;transform:rotate(-4deg)}
+.fc2{bottom:-16px;right:-14px;transform:rotate(3deg)}
+@media(max-width:420px){.fc1{left:-4px}.fc2{right:-4px}}
+
+/* ---------- Proof strip ---------- */
+.proof{background:var(--yellow);color:#3a2a00}
+.proof-in{display:flex;flex-wrap:wrap;gap:10px 34px;justify-content:center;padding:18px 0;font-weight:800;font-size:.98rem;text-align:center}
+.proof span{display:inline-flex;align-items:center;gap:9px}
+.proof svg{width:19px;height:19px;flex:none}
+
+/* ---------- Sections ---------- */
+.section{padding:64px 0}
+@media(min-width:860px){.section{padding:88px 0}}
+.eyebrow{font-weight:800;font-size:.82rem;letter-spacing:.09em;text-transform:uppercase;color:var(--teal);margin-bottom:12px}
+.section h2{font-size:clamp(1.9rem,5vw,2.8rem);font-weight:800;max-width:20em}
+.lead{margin-top:14px;color:var(--muted);font-size:1.08rem;max-width:42em}
+
+.features{display:grid;gap:16px;margin-top:38px}
+@media(min-width:760px){.features{grid-template-columns:repeat(2,1fr)}}
+@media(min-width:1080px){.features{grid-template-columns:repeat(4,1fr)}}
+.feature{background:var(--white);border:1px solid var(--line);border-radius:var(--radius);padding:24px 22px}
+.feature .ico{width:50px;height:50px;border-radius:16px;background:var(--teal-soft);display:grid;place-items:center;margin-bottom:16px}
+.feature .ico svg{width:25px;height:25px;color:var(--teal-900)}
+.feature:nth-child(2) .ico{background:var(--cream-2)} .feature:nth-child(2) .ico svg{color:#9a6a00}
+.feature h3{font-size:1.16rem;margin-bottom:7px}
+.feature p{color:var(--muted);font-size:.96rem}
+
+.steps{display:grid;gap:14px;margin-top:34px}
+@media(min-width:860px){.steps{grid-template-columns:repeat(3,1fr)}}
+.step{display:flex;gap:16px;align-items:flex-start;background:var(--white);border:1px dashed #d9c9a6;border-radius:var(--radius);padding:20px}
+.step .num{font-family:"Bricolage Grotesque",sans-serif;font-weight:800;font-size:1.5rem;width:46px;height:46px;flex:none;border-radius:50%;background:var(--teal);color:#fff;display:grid;place-items:center}
+.step h3{font-size:1.05rem;margin-bottom:4px}
+.step p{color:var(--muted);font-size:.94rem}
+
+/* Royal Food spotlight */
+.spot{background:var(--white);border-block:1px solid var(--line)}
+.spot-grid{display:grid;gap:36px;align-items:center}
+@media(min-width:960px){.spot-grid{grid-template-columns:1fr 1fr}}
+.gallery{display:grid;grid-template-columns:1.25fr .75fr;gap:12px}
+.gallery figure{margin:0;border-radius:20px;overflow:hidden}
+.gallery img{width:100%;height:100%;object-fit:cover}
+.g-main{grid-row:span 2;min-height:340px}
+.g-side{min-height:164px}
+.spot .place{display:inline-flex;gap:8px;align-items:center;font-weight:700;color:var(--teal-900);background:var(--teal-soft);padding:8px 14px;border-radius:999px;margin:16px 0 4px;font-size:.92rem}
+.spot .place svg{width:16px;height:16px}
+.menu-tags{display:flex;flex-wrap:wrap;gap:8px;margin-top:18px}
+.menu-tags span{background:var(--cream);border:1.5px solid var(--line);font-weight:700;font-size:.88rem;padding:7px 13px;border-radius:999px}
+.spot .btn{margin-top:26px}
+
+/* Commerces */
+.biz{background:radial-gradient(800px 460px at 105% -10%,#177a6e 0%,transparent 55%),var(--teal-950);color:var(--cream)}
+.biz .eyebrow{color:#ffd970}
+.biz .lead{color:#cfe6de}
+.biz-grid{display:grid;gap:16px;margin-top:38px}
+@media(min-width:760px){.biz-grid{grid-template-columns:repeat(2,1fr)}}
+@media(min-width:1080px){.biz-grid{grid-template-columns:repeat(4,1fr)}}
+.biz-card{background:rgba(255,255,255,.06);border:1px solid rgba(255,246,233,.16);border-radius:var(--radius);padding:24px 22px}
+.biz-card .ico{width:50px;height:50px;border-radius:16px;background:rgba(255,197,49,.16);display:grid;place-items:center;margin-bottom:16px}
+.biz-card .ico svg{width:25px;height:25px;color:var(--yellow)}
+.biz-card h3{font-size:1.16rem;margin-bottom:7px}
+.biz-card p{color:#bcd8cf;font-size:.96rem}
+.biz-card .price{margin-top:14px;font-weight:800;color:#ffd970}
+.biz-cta{display:flex;flex-wrap:wrap;gap:14px;align-items:center;margin-top:36px}
+.biz-cta p{color:#a9cdc2;font-weight:600}
+
+/* Villes */
+.town-tabs{display:flex;flex-wrap:wrap;gap:10px;margin-top:34px}
+.town-tab{min-height:52px;padding:12px 22px;border-radius:999px;border:2px solid var(--line);background:var(--white);font:inherit;font-weight:800;font-size:1rem;cursor:pointer;color:var(--ink)}
+.town-tab[aria-selected="true"]{background:var(--teal);border-color:var(--teal);color:#fff}
+.town-panel{margin-top:18px;background:var(--white);border:1px solid var(--line);border-radius:var(--radius);padding:28px 24px;display:grid;gap:8px}
+@media(min-width:860px){.town-panel{grid-template-columns:auto 1fr;gap:26px;align-items:center;padding:34px}}
+.town-panel .big{font-family:"Bricolage Grotesque",sans-serif;font-weight:800;font-size:clamp(1.7rem,4.5vw,2.4rem);color:var(--teal-900)}
+.town-panel p{color:var(--muted);font-size:1.02rem;max-width:46em}
+.town-panel .tags{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+.town-panel .tags span{background:var(--teal-soft);color:var(--teal-900);font-weight:700;font-size:.85rem;padding:6px 12px;border-radius:999px}
+
+/* Confiance */
+.trust{background:var(--cream-2);border-block:1px solid var(--line)}
+.trust-grid{display:grid;gap:16px;margin-top:36px}
+@media(min-width:760px){.trust-grid{grid-template-columns:repeat(2,1fr)}}
+@media(min-width:1080px){.trust-grid{grid-template-columns:repeat(4,1fr)}}
+.trust-card{background:var(--white);border-radius:var(--radius);padding:24px 22px;border:1px solid #eeddb9}
+.trust-card svg{width:27px;height:27px;color:var(--teal);margin-bottom:13px}
+.trust-card h3{font-size:1.08rem;margin-bottom:6px}
+.trust-card p{color:var(--muted);font-size:.95rem}
+.trust-card a{font-weight:700;color:var(--teal-900)}
+
+/* Final CTA */
+.final{text-align:center}
+.final h2{margin-inline:auto}
+.final .lead{margin-inline:auto}
+.final-ctas{display:flex;flex-wrap:wrap;gap:12px;justify-content:center;margin-top:30px}
+.final-ctas .btn{flex:1 1 220px;max-width:340px}
+@media(min-width:640px){.final-ctas .btn{flex:0 1 auto}}
+
+footer{background:var(--teal-950);color:#a9cdc2;padding:44px 0 calc(44px + max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px)))}
+.foot{display:grid;gap:26px}
+@media(min-width:860px){.foot{grid-template-columns:1.3fr 1fr 1fr}}
+footer .logo{color:var(--cream)}
+footer p{font-size:.94rem;margin-top:10px;max-width:34em}
+footer h3{color:var(--cream);font-size:1rem;margin-bottom:12px}
+footer ul{list-style:none;margin:0;padding:0;display:grid;gap:4px}
+footer ul a{text-decoration:none;display:inline-flex;padding:7px 0;min-height:36px;align-items:center;font-weight:600}
+footer ul a:hover{color:#fff;text-decoration:underline}
+.foot-base{border-top:1px solid rgba(255,246,233,.14);margin-top:34px;padding-top:20px;font-size:.88rem;display:flex;flex-wrap:wrap;gap:8px 26px;justify-content:space-between}
+
+/* Mobile sticky CTA */
+.sticky-cta{position:fixed;left:0;right:0;bottom:0;z-index:60;background:rgba(255,253,248,.97);border-top:1px solid var(--line);padding:10px 14px calc(10px + max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px)));display:flex;gap:10px}
+.sticky-cta .btn{flex:1;min-height:52px;padding:10px 12px;font-size:.95rem}
+@media(min-width:860px){.sticky-cta{display:none}}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}.btn{transition:none}}
+</style>
+</head>
+<body>
+
+<header class="nav">
+  <div class="wrap nav-in">
+    <a class="logo" href="#top" aria-label="Allonssy — retour en haut">
+      <span class="pin"><svg viewBox="0 0 24 24" fill="none" stroke="#06332f" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21s-7-5.6-7-11a7 7 0 1 1 14 0c0 5.4-7 11-7 11z"/><circle cx="12" cy="10" r="2.8"/></svg></span>
+      Allonssy<em>.</em>
+    </a>
+    <nav class="nav-links" aria-label="Navigation principale">
+      <a href="#habitants">Habitants</a>
+      <a href="#royal-food">Royal Food</a>
+      <a href="#commerces">Commerces</a>
+      <a href="#villes">Villes</a>
+      <a href="#confiance">Confiance</a>
+    </nav>
+    <div class="nav-actions">
+      <a class="btn btn-ghost btn-small nav-cta" href="/feed">Découvrir</a>
+      <a class="btn btn-yellow btn-small login" href="/login">Connexion</a>
+      <button class="language" type="button" lang="en" aria-label="Switch to English" title="English">EN</button>
+    </div>
+  </div>
+</header>
+
+<main id="top" style="scroll-margin-top:74px">
+
+  <!-- HERO -->
+  <div class="hero">
+    <div class="wrap hero-in">
+      <div>
+        <span class="mockup-pill"><i></i>Grand Paris Sud · Essonne (91)</span>
+        <h1>Le réseau de votre quartier à <span class="hl">Évry, <span style="white-space:nowrap">Ris-Orangis</span> et Grigny</span></h1>
+        <p class="sub">Commerces, restaurants, services, marketplace sans commission et voisins autour de vous — dans l’agglomération Grand Paris Sud.</p>
+        <div class="hero-ctas">
+          <a class="btn btn-yellow" href="/feed">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>
+            Découvrir en invité
+          </a>
+          <a class="btn btn-ghost" href="https://play.google.com/store/apps/details?id=com.allonssy.app">
+            <svg viewBox="0 0 24 24" fill="currentColor"><path d="M5 3.5v17c0 .6.7 1 1.2.6l9.1-8.5c.4-.4.4-1 0-1.4L6.2 2.9C5.7 2.5 5 2.9 5 3.5zM17.8 10.2 15 12.8l2.8 2.6 2.9-1.7c.8-.4.8-1.6 0-2l-2.9-1.5zM15 12.8 6.5 20.6c.3.2.8.2 1.2-.1l7.3-4.2-2.8-2.6 2.8-2.6-7.3-4.2c-.4-.3-.9-.3-1.2-.1L15 12.8z"/></svg>
+            Télécharger sur Google Play
+          </a>
+        </div>
+        <a class="commerce-link" href="#commerces">Vous êtes un commerce ?
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
+        </a>
+        <div class="hero-points">
+          <span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>Sans compte pour découvrir</span>
+          <span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>Gratuit</span>
+          <span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>100 % local, dans le 91</span>
+        </div>
+      </div>
+
+      <div class="phone-zone" aria-hidden="true">
+        <div class="float-chip fc1"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v20M17 6.5c-.8-1-2.6-1.5-5-1.5-3 0-5 1.4-5 3.5 0 5 10 2.6 10 7 0 2.1-2 3.5-5 3.5-2.4 0-4.2-.6-5-1.6"/></svg>Sans commission</div>
+        <div class="float-chip fc2"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9.5" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.9M15.5 3.1a4 4 0 0 1 0 7.8"/></svg>Vos voisins, ici</div>
+        <div class="phone">
+          <div class="screen">
+            <div class="screen-head">
+              <div class="hello">Bonjour, bienvenue dans votre quartier</div>
+              <div class="town"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21s-7-5.6-7-11a7 7 0 1 1 14 0c0 5.4-7 11-7 11z"/><circle cx="12" cy="10" r="2.8"/></svg>Évry · Grand Paris Sud</div>
+            </div>
+            <div class="chips"><span class="chip on">Actualités</span><span class="chip">Restaurants</span><span class="chip">Marché</span><span class="chip">Services</span></div>
+            <div class="feed">
+              <div class="card">
+                <img src="/quartier/counter.jpg" alt="">
+                <div class="card-body">
+                  <div class="tag">Restaurant · Évry</div>
+                  <h3>Royal Food</h3>
+                  <p>Place de la Commune — kebab, tacos, pizza, burgers.</p>
+                  <div class="meta"><span class="badge">Carte synchronisée</span><span>Voir la fiche →</span></div>
+                </div>
+              </div>
+              <div class="card"><div class="mini-row">
+                <span class="mini-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M6 7h15l-1.5 9h-12z"/><path d="M6 7 5 3H2"/><circle cx="9" cy="20" r="1.6"/><circle cx="17" cy="20" r="1.6"/></svg></span>
+                <div><h3>Marché du quartier</h3><p>Vendez et achetez près de chez vous, sans commission.</p></div>
+              </div></div>
+              <div class="card"><div class="mini-row">
+                <span class="mini-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M14.7 6.3a4.5 4.5 0 0 0-6 6L3 18l3 3 5.7-5.7a4.5 4.5 0 0 0 6-6L14 13l-3-3 3.7-3.7z"/></svg></span>
+                <div><h3>Services de proximité</h3><p>Artisans, coiffeurs, aide entre voisins…</p></div>
+              </div></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- PROOF -->
+  <div class="proof">
+    <div class="wrap proof-in">
+      <span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10v11h16V10M3 6l1.5-3h15L21 6c0 1.7-1.3 3-3 3-1.2 0-2.2-.7-2.7-1.7C14.8 8.3 13.5 9 12 9s-2.8-.7-3.3-1.7C8.2 8.3 7.2 9 6 9 4.3 9 3 7.7 3 6z"/></svg>Royal Food Évry déjà sur Allonssy, carte synchronisée</span>
+      <span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v20M17 6.5c-.8-1-2.6-1.5-5-1.5-3 0-5 1.4-5 3.5 0 5 10 2.6 10 7 0 2.1-2 3.5-5 3.5-2.4 0-4.2-.6-5-1.6"/></svg>Marketplace sans commission</span>
+      <span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>Gratuit pour les habitants et les commerces</span>
+    </div>
+  </div>
+
+  <!-- HABITANTS -->
+  <section class="section" id="habitants">
+    <div class="wrap">
+      <p class="eyebrow">Pour les habitants</p>
+      <h2>Tout votre quartier, dans une seule application</h2>
+      <p class="lead">Fini les informations éparpillées. Allonssy rassemble ce qui se passe autour de vous à Évry, Ris-Orangis et Grigny — les commerces, les bons plans et les gens du coin.</p>
+
+      <div class="features">
+        <article class="feature">
+          <span class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 22h14a2 2 0 0 0 2-2V4a2 2 0 0 0-2-2H8a2 2 0 0 0-2 2v16a2 2 0 0 1-4 0V9"/><path d="M18 14h-8M15 18h-5M10 6h8v4h-8z"/></svg></span>
+          <h3>Actualités locales</h3>
+          <p>Le fil de votre ville : annonces, événements et bons plans partagés par vos voisins et vos commerces.</p>
+        </article>
+        <article class="feature">
+          <span class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 2v7c0 1.1.9 2 2 2h4a2 2 0 0 0 2-2V2M7 2v20M21 15V2a5 5 0 0 0-5 5v6c0 1.1.9 2 2 2h3zm0 0v7"/></svg></span>
+          <h3>Restaurants &amp; commerces</h3>
+          <p>Découvrez les adresses près de chez vous, avec leurs cartes à jour — comme Royal Food à Évry, déjà synchronisé.</p>
+        </article>
+        <article class="feature">
+          <span class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 7h15l-1.5 9h-12z"/><path d="M6 7 5 3H2"/><circle cx="9" cy="20" r="1.6"/><circle cx="17" cy="20" r="1.6"/></svg></span>
+          <h3>Marketplace sans commission</h3>
+          <p>Vendez et achetez entre voisins, sans frais prélevés sur vos ventes. Le prix affiché est le prix que vous touchez.</p>
+        </article>
+        <article class="feature">
+          <span class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.7 6.3a4.5 4.5 0 0 0-6 6L3 18l3 3 5.7-5.7a4.5 4.5 0 0 0 6-6L14 13l-3-3 3.7-3.7z"/></svg></span>
+          <h3>Services &amp; entraide</h3>
+          <p>Artisans, coiffeurs, cours, aide du quotidien : trouvez la bonne personne, à quelques rues de chez vous.</p>
+        </article>
+      </div>
+
+      <div class="steps">
+        <div class="step"><span class="num">1</span><div><h3>Découvrez en invité</h3><p>Parcourez le fil et les commerces de votre ville, sans créer de compte.</p></div></div>
+        <div class="step"><span class="num">2</span><div><h3>Choisissez votre ville</h3><p>Évry, Ris-Orangis ou Grigny : ne voyez que ce qui est vraiment près de vous.</p></div></div>
+        <div class="step"><span class="num">3</span><div><h3>Participez</h3><p>Publiez, vendez, demandez un service et échangez avec vos voisins.</p></div></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ROYAL FOOD -->
+  <section class="section spot" id="royal-food">
+    <div class="wrap spot-grid">
+      <div class="gallery">
+        <figure class="g-main"><img src="/quartier/kebab.jpg" alt="Grillades de Royal Food à Évry"></figure>
+        <figure class="g-side"><img src="/quartier/pizza.jpg" alt="Pizza de Royal Food à Évry"></figure>
+        <figure class="g-side"><img src="/quartier/interior.jpg" alt="Salle du restaurant Royal Food à Évry"></figure>
+      </div>
+      <div>
+        <p class="eyebrow">Déjà sur Allonssy</p>
+        <h2>Royal Food, Place de la Commune à Évry</h2>
+        <span class="place"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21s-7-5.6-7-11a7 7 0 1 1 14 0c0 5.4-7 11-7 11z"/><circle cx="12" cy="10" r="2.8"/></svg>Place de la Commune, Évry</span>
+        <p class="lead">Le premier restaurant partenaire d’Allonssy est déjà en ligne avec sa carte synchronisée : ce que vous voyez dans l’application, c’est ce qui est servi au comptoir.</p>
+        <div class="menu-tags"><span>Kebab</span><span>Tacos</span><span>Pizza</span><span>Burgers</span><span>Grillades</span><span>Plats du jour</span></div>
+        <a class="btn btn-teal" href="/p/33333333-0000-4000-8000-000000000051">Voir Royal Food sur Allonssy</a>
+      </div>
+    </div>
+  </section>
+
+  <!-- COMMERCES -->
+  <section class="section biz" id="commerces">
+    <div class="wrap">
+      <p class="eyebrow">Pour les commerces</p>
+      <h2>Vos clients sont déjà dans le quartier. Soyez-y aussi.</h2>
+      <p class="lead">Restaurant, salon, boutique ou artisan à Évry, Ris-Orangis ou Grigny : créez votre fiche gratuitement et touchez les habitants autour de vous, sans commission sur vos ventes.</p>
+
+      <div class="biz-grid">
+        <article class="biz-card">
+          <span class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10v11h16V10M3 6l1.5-3h15L21 6c0 1.7-1.3 3-3 3-1.2 0-2.2-.7-2.7-1.7C14.8 8.3 13.5 9 12 9s-2.8-.7-3.3-1.7C8.2 8.3 7.2 9 6 9 4.3 9 3 7.7 3 6z"/></svg></span>
+          <h3>Fiche gratuite pour votre commerce</h3>
+          <p>Votre adresse, vos horaires, vos photos et vos offres, visibles par tous les habitants de votre ville.</p>
+          <p class="price">0 €</p>
+        </article>
+        <article class="biz-card">
+          <span class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.6-6.4M21 3v6h-6"/></svg></span>
+          <h3>Menu synchronisé</h3>
+          <p>Votre carte se met à jour dans l’application dès que vous la modifiez. Toujours juste, toujours à jour.</p>
+          <p class="price">Inclus</p>
+        </article>
+        <article class="biz-card">
+          <span class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M7 21h10M12 17v4M7 9h4M7 13h7"/></svg></span>
+          <h3>Caisse gratuite pour les restaurants</h3>
+          <p>Une caisse simple et gratuite pour gérer vos commandes et synchroniser votre menu, comme Royal Food.</p>
+          <p class="price">0 € pour les restaurants</p>
+        </article>
+        <article class="biz-card">
+          <span class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v20M17 6.5c-.8-1-2.6-1.5-5-1.5-3 0-5 1.4-5 3.5 0 5 10 2.6 10 7 0 2.1-2 3.5-5 3.5-2.4 0-4.2-.6-5-1.6"/></svg></span>
+          <h3>Sans commission</h3>
+          <p>Aucun pourcentage prélevé sur vos ventes. Ce que vos clients paient, c’est ce que vous gardez.</p>
+          <p class="price">0 % de commission</p>
+        </article>
+      </div>
+
+      <div class="biz-cta">
+        <a class="btn btn-yellow" href="/pro">Créer ma fiche gratuite</a>
+        <p>Écrivez-nous à <a href="mailto:hello@allonssy.com">hello@allonssy.com</a> — on vous aide à démarrer.</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- VILLES -->
+  <section class="section" id="villes">
+    <div class="wrap">
+      <p class="eyebrow">Nos villes</p>
+      <h2>Grand Paris Sud, ville par ville</h2>
+      <p class="lead">Allonssy grandit quartier par quartier, pour que chaque fil reste vraiment local. Choisissez votre ville :</p>
+
+      <div class="town-tabs" role="tablist" aria-label="Choisir une ville">
+        <button class="town-tab" role="tab" aria-controls="townPanel" aria-selected="true" data-town="evry">Évry-Courcouronnes</button>
+        <button class="town-tab" role="tab" aria-controls="townPanel" aria-selected="false" data-town="ris">Ris-Orangis</button>
+        <button class="town-tab" role="tab" aria-controls="townPanel" aria-selected="false" data-town="grigny">Grigny</button>
+        <button class="town-tab" role="tab" aria-controls="townPanel" aria-selected="false" data-town="gps">Grand Paris Sud</button>
+      </div>
+      <div class="town-panel" role="tabpanel" id="townPanel" aria-live="polite">
+        <div class="big" id="townName">Évry-Courcouronnes</div>
+        <div>
+          <p id="townText">Le cœur du lancement : Royal Food, Place de la Commune, y est déjà sur Allonssy avec sa carte synchronisée. Restaurants, commerces et voisins du centre-ville et des quartiers.</p>
+          <div class="tags" id="townTags"><span>Royal Food déjà en ligne</span><span>Restaurants</span><span>Bons plans</span></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- CONFIANCE -->
+  <section class="section trust" id="confiance">
+    <div class="wrap">
+      <p class="eyebrow">Confiance</p>
+      <h2>Une entreprise d’ici, pour les gens d’ici</h2>
+      <div class="trust-grid">
+        <article class="trust-card">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18M5 21V7l7-4 7 4v14M9 21v-6h6v6"/></svg>
+          <h3>Tradister SAS</h3>
+          <p>Allonssy est développé et opéré par Tradister SAS, entreprise française basée à Ris-Orangis, en Essonne.</p>
+        </article>
+        <article class="trust-card">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21s-7-5.6-7-11a7 7 0 1 1 14 0c0 5.4-7 11-7 11z"/><circle cx="12" cy="10" r="2.8"/></svg>
+          <h3>Notre équipe à Ris-Orangis</h3>
+          <p>Notre équipe vit dans l’agglomération Grand Paris Sud. Quand vous nous écrivez, c’est un voisin qui vous répond.</p>
+        </article>
+        <article class="trust-card">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-3.6 8-10V5l-8-3-8 3v7c0 6.4 8 10 8 10z"/><path d="m9 11.5 2 2 4-4.5"/></svg>
+          <h3>RGPD &amp; modération</h3>
+          <p>Consultez notre <a style="text-decoration:underline" href="/privacy">politique de confidentialité</a> pour connaître vos droits au titre du RGPD et savoir comment les exercer.</p>
+        </article>
+        <article class="trust-card">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="m22 7-10 6L2 7"/></svg>
+          <h3>Une question ?</h3>
+          <p>Écrivez-nous à <a href="mailto:hello@allonssy.com">hello@allonssy.com</a> — habitants comme commerces, on répond vite.</p>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <!-- FINAL -->
+  <section class="section final">
+    <div class="wrap">
+      <p class="eyebrow">Prêt à découvrir votre quartier autrement ?</p>
+      <h2>Rejoignez les premiers voisins sur Allonssy</h2>
+      <p class="lead">Commencez en invité, sans compte, ou téléchargez l’application Android. C’est gratuit — et plus nous serons nombreux, plus le quartier vivra.</p>
+      <div class="final-ctas">
+        <a class="btn btn-teal" href="/feed">Découvrir en invité</a>
+        <a class="btn btn-yellow" href="https://play.google.com/store/apps/details?id=com.allonssy.app">Télécharger sur Google Play</a>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <div class="foot">
+      <div>
+        <a class="logo" href="#top"><span class="pin"><svg viewBox="0 0 24 24" fill="none" stroke="#06332f" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21s-7-5.6-7-11a7 7 0 1 1 14 0c0 5.4-7 11-7 11z"/><circle cx="12" cy="10" r="2.8"/></svg></span>Allonssy<em>.</em></a>
+        <p>Le réseau de votre quartier à Évry, Ris-Orangis et Grigny — commerces, restaurants, services et marketplace sans commission, dans l’agglomération Grand Paris Sud.</p>
+      </div>
+      <div>
+        <h3>Découvrir</h3>
+        <ul>
+          <li><a href="#habitants">Pour les habitants</a></li>
+          <li><a href="#commerces">Pour les commerces</a></li>
+          <li><a href="#villes">Nos villes</a></li>
+          <li><a href="/feed">Ouvrir l’application web</a></li>
+          <li><a href="https://play.google.com/store/apps/details?id=com.allonssy.app">Application Android</a></li>
+        </ul>
+      </div>
+      <div>
+        <h3>Nous suivre</h3>
+        <ul>
+          <li><a href="mailto:hello@allonssy.com">hello@allonssy.com</a></li>
+          <li><span style="display:inline-flex;padding:7px 0;min-height:36px;align-items:center;font-weight:600">Instagram &amp; TikTok : @allonssy8</span></li>
+          <li><span style="display:inline-flex;padding:7px 0;min-height:36px;align-items:center;font-weight:600">Facebook : Allonssy – Bons Plans &amp; Entraide 91</span></li>
+        </ul>
+      </div>
+    </div>
+    <div class="foot-base">
+      <span>© Allonssy — Tradister SAS, Ris-Orangis (Essonne)</span>
+      <span><a href="/privacy">Confidentialité et RGPD</a> · <a href="/terms">Conditions d’utilisation</a></span>
+    </div>
+  </div>
+</footer>
+
+<div class="sticky-cta">
+  <a class="btn btn-teal" href="/feed">Découvrir en invité</a>
+  <a class="btn btn-yellow" href="https://play.google.com/store/apps/details?id=com.allonssy.app">Google Play</a>
+</div>
+
+<script>
+const english = {
+  "Connexion": "Login",
+  "Habitants": "Residents",
+  "Commerces": "Businesses",
+  "Villes": "Towns",
+  "Confiance": "Trust",
+  "Découvrir": "Explore",
+  "Le réseau de votre quartier à": "Your neighborhood network in",
+  "et Grigny": "and Grigny",
+  "Commerces, restaurants, services, marketplace sans commission et voisins autour de vous — dans l’agglomération Grand Paris Sud.": "Meet your neighbors, find nearby shops, restaurants and services, and buy and sell without commission across Grand Paris Sud.",
+  "Découvrir en invité": "Browse as a guest",
+  "Télécharger sur Google Play": "Get it on Google Play",
+  "Vous êtes un commerce ?": "Run a local business?",
+  "Sans compte pour découvrir": "No account needed to browse",
+  "Gratuit": "Free",
+  "100 % local, dans le 91": "Local to Essonne",
+  "Sans commission": "No commission",
+  "Vos voisins, ici": "Your neighbors are here",
+  "Bonjour, bienvenue dans votre quartier": "Welcome to your neighborhood",
+  "Actualités": "News",
+  "Marché": "Market",
+  "Place de la Commune — kebab, tacos, pizza, burgers.": "Place de la Commune — kebabs, tacos, pizza and burgers.",
+  "Carte synchronisée": "Menu synced",
+  "Voir la fiche →": "View listing →",
+  "Marché du quartier": "Neighborhood market",
+  "Vendez et achetez près de chez vous, sans commission.": "Buy and sell nearby without paying commission.",
+  "Services de proximité": "Local services",
+  "Artisans, coiffeurs, aide entre voisins…": "Tradespeople, hairdressers and help from neighbors",
+  "Royal Food Évry déjà sur Allonssy, carte synchronisée": "Royal Food Évry is on Allonssy with a synced menu",
+  "Marketplace sans commission": "Commission-free marketplace",
+  "Gratuit pour les habitants et les commerces": "Free for residents and businesses",
+  "Pour les habitants": "For residents",
+  "Tout votre quartier, dans une seule application": "Your whole neighborhood in one app",
+  "Fini les informations éparpillées. Allonssy rassemble ce qui se passe autour de vous à Évry, Ris-Orangis et Grigny — les commerces, les bons plans et les gens du coin.": "Find local shops, special offers and people in Évry, Ris-Orangis and Grigny without searching a dozen places.",
+  "Actualités locales": "Local news",
+  "Le fil de votre ville : annonces, événements et bons plans partagés par vos voisins et vos commerces.": "See announcements, events and deals shared by neighbors and businesses in your town.",
+  "Restaurants & commerces": "Restaurants & shops",
+  "Découvrez les adresses près de chez vous, avec leurs cartes à jour — comme Royal Food à Évry, déjà synchronisé.": "Find places nearby and see their latest menus, including Royal Food in Évry.",
+  "Vendez et achetez entre voisins, sans frais prélevés sur vos ventes. Le prix affiché est le prix que vous touchez.": "Buy and sell with neighbors. You keep the full sale price.",
+  "Services & entraide": "Services & community help",
+  "Artisans, coiffeurs, cours, aide du quotidien : trouvez la bonne personne, à quelques rues de chez vous.": "Find a tradesperson, hairdresser, tutor or someone to help with everyday tasks just a few streets away.",
+  "Découvrez en invité": "Browse as a guest",
+  "Parcourez le fil et les commerces de votre ville, sans créer de compte.": "Explore your town’s feed and local businesses without creating an account.",
+  "Choisissez votre ville": "Choose your town",
+  "Évry, Ris-Orangis ou Grigny : ne voyez que ce qui est vraiment près de vous.": "Pick Évry, Ris-Orangis or Grigny to see what’s close to home.",
+  "Participez": "Get involved",
+  "Publiez, vendez, demandez un service et échangez avec vos voisins.": "Post an update, sell something, ask for help or chat with neighbors.",
+  "Déjà sur Allonssy": "Already on Allonssy",
+  "Royal Food, Place de la Commune à Évry": "Royal Food on Place de la Commune in Évry",
+  "Le premier restaurant partenaire d’Allonssy est déjà en ligne avec sa carte synchronisée : ce que vous voyez dans l’application, c’est ce qui est servi au comptoir.": "Our first restaurant partner syncs its menu with Allonssy, so you can see exactly what’s available at the counter.",
+  "Grillades": "Grilled dishes",
+  "Plats du jour": "Daily specials",
+  "Voir Royal Food sur Allonssy": "View Royal Food on Allonssy",
+  "Pour les commerces": "For businesses",
+  "Vos clients sont déjà dans le quartier. Soyez-y aussi.": "Your customers are in the neighborhood. Help them find you.",
+  "Restaurant, salon, boutique ou artisan à Évry, Ris-Orangis ou Grigny : créez votre fiche gratuitement et touchez les habitants autour de vous, sans commission sur vos ventes.": "Run a restaurant, salon, shop or trade business in Évry, Ris-Orangis or Grigny? Create a free listing and reach nearby residents without paying commission.",
+  "Fiche gratuite pour votre commerce": "Free business listing",
+  "Votre adresse, vos horaires, vos photos et vos offres, visibles par tous les habitants de votre ville.": "Share your address, hours, photos and offers with everyone in town.",
+  "0 €": "€0",
+  "Menu synchronisé": "Synced menu",
+  "Votre carte se met à jour dans l’application dès que vous la modifiez. Toujours juste, toujours à jour.": "When you change your menu, the app updates it automatically.",
+  "Inclus": "Included",
+  "Caisse gratuite pour les restaurants": "Free point-of-sale system for restaurants",
+  "Une caisse simple et gratuite pour gérer vos commandes et synchroniser votre menu, comme Royal Food.": "Manage orders and sync your menu with the same free tools Royal Food uses.",
+  "0 € pour les restaurants": "Free for restaurants",
+  "Aucun pourcentage prélevé sur vos ventes. Ce que vos clients paient, c’est ce que vous gardez.": "We take no cut of your sales. You keep what your customers pay.",
+  "0 % de commission": "0% commission",
+  "Créer ma fiche gratuite": "Create my free listing",
+  "— on vous aide à démarrer.": "and we’ll help you get started.",
+  "Nos villes": "Our towns",
+  "Grand Paris Sud, ville par ville": "Grand Paris Sud, town by town",
+  "Allonssy grandit quartier par quartier, pour que chaque fil reste vraiment local. Choisissez votre ville :": "Allonssy grows one neighborhood at a time to keep every feed local. Choose your town.",
+  "Le cœur du lancement : Royal Food, Place de la Commune, y est déjà sur Allonssy avec sa carte synchronisée. Restaurants, commerces et voisins du centre-ville et des quartiers.": "This is where we launched. Royal Food on Place de la Commune already shares its live menu here. Find restaurants, shops and neighbors downtown and across town.",
+  "Royal Food déjà en ligne": "Royal Food is live",
+  "Bons plans": "Local deals",
+  "Une entreprise d’ici, pour les gens d’ici": "A local company serving local people",
+  "Allonssy est développé et opéré par Tradister SAS, entreprise française basée à Ris-Orangis, en Essonne.": "Tradister SAS, a French company based in Ris-Orangis, Essonne, develops and runs Allonssy.",
+  "Notre équipe à Ris-Orangis": "Our team in Ris-Orangis",
+  "Notre équipe vit dans l’agglomération Grand Paris Sud. Quand vous nous écrivez, c’est un voisin qui vous répond.": "Our team lives in Grand Paris Sud. When you write to us, a neighbor replies.",
+  "RGPD & modération": "GDPR & moderation",
+  "Consultez notre": "Read our",
+  "politique de confidentialité": "privacy policy",
+  "pour connaître vos droits au titre du RGPD et savoir comment les exercer.": "to learn about your rights under the GDPR and how to exercise them.",
+  "Une question ?": "Have a question?",
+  "Écrivez-nous à": "Email us at",
+  "— habitants comme commerces, on répond vite.": "— we reply quickly to residents and businesses alike.",
+  "Prêt à découvrir votre quartier autrement ?": "Ready to see your neighborhood in a new way?",
+  "Rejoignez les premiers voisins sur Allonssy": "Join the first neighbors on Allonssy",
+  "Commencez en invité, sans compte, ou téléchargez l’application Android. C’est gratuit — et plus nous serons nombreux, plus le quartier vivra.": "Browse as a guest without an account or download the Android app. It’s free, and every new neighbor brings more to the community.",
+  "Le réseau de votre quartier à Évry, Ris-Orangis et Grigny — commerces, restaurants, services et marketplace sans commission, dans l’agglomération Grand Paris Sud.": "Your neighborhood network in Évry, Ris-Orangis and Grigny. Find shops, restaurants, services and a commission-free marketplace in Grand Paris Sud.",
+  "Ouvrir l’application web": "Open the web app",
+  "Application Android": "Android app",
+  "Nous suivre": "Follow us",
+  "Instagram & TikTok : @allonssy8": "Find @allonssy8 on Instagram & TikTok",
+  "Facebook : Allonssy – Bons Plans & Entraide 91": "Find Allonssy – Bons Plans & Entraide 91 on Facebook",
+  "Confidentialité et RGPD": "Privacy and GDPR",
+  "Conditions d’utilisation": "Terms of use",
+  "Notre ville de base : l’équipe d’Allonssy y vit et y travaille. Commerces de proximité, services et entraide entre voisins, du Plateau à la gare.": "Our team lives and works here. Find local shops, services and neighbors helping each other from the Plateau to the station.",
+  "Un quartier qui bouge : marketplace sans commission, services et annonces locales pour vendre, acheter et s’entraider près de chez soi.": "Buy, sell and help your neighbors through the commission-free marketplace, local services and listings.",
+  "Évry, Ris-Orangis, Grigny et bientôt les villes voisines de l’agglomération. Allonssy grandit ville par ville pour que chaque fil reste vraiment local.": "Évry, Ris-Orangis and Grigny, with more nearby towns coming soon. Allonssy grows town by town to keep each feed local.",
+  "Commerces de proximité": "Local shops",
+  "Entraide": "Community help",
+  "Annonces locales": "Local listings",
+  "Voisins": "Neighbors",
+  "Bientôt plus": "More soon",
+  "Allonssy — retour en haut": "Allonssy — back to top",
+  "Navigation principale": "Main navigation",
+  "Choisir une ville": "Choose a town",
+  "Grillades de Royal Food à Évry": "Grilled dishes at Royal Food in Évry",
+  "Pizza de Royal Food à Évry": "Pizza at Royal Food in Évry",
+  "Salle du restaurant Royal Food à Évry": "Dining area at Royal Food in Évry"
+};
+const languageButton = document.querySelector('.language');
+const frenchTitle = document.title;
+const languageKey = 'allonssy.home.language';
+const translations = [];
+const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+while (walker.nextNode()) {
+  const node = walker.currentNode;
+  if (node.parentElement.closest('script, .town-panel, .language')) continue;
+  const fr = node.data;
+  const key = fr.trim();
+  if (Object.hasOwn(english, key)) {
+    translations.push(isEnglish => { node.data = isEnglish ? fr.replace(key, english[key]) : fr; });
+  }
+}
+document.querySelectorAll('[aria-label], img[alt]').forEach(element => {
+  for (const attr of ['aria-label', 'alt']) {
+    const fr = element.getAttribute(attr);
+    if (fr && english[fr]) translations.push(isEnglish => element.setAttribute(attr, isEnglish ? english[fr] : fr));
+  }
+});
+
+var towns = {
+  evry: {
+    name: "Évry-Courcouronnes",
+    text: "Le cœur du lancement : Royal Food, Place de la Commune, y est déjà sur Allonssy avec sa carte synchronisée. Restaurants, commerces et voisins du centre-ville et des quartiers.",
+    tags: ["Royal Food déjà en ligne", "Restaurants", "Bons plans"]
+  },
+  ris: {
+    name: "Ris-Orangis",
+    text: "Notre ville de base : l’équipe d’Allonssy y vit et y travaille. Commerces de proximité, services et entraide entre voisins, du Plateau à la gare.",
+    tags: ["Commerces de proximité", "Services", "Entraide"]
+  },
+  grigny: {
+    name: "Grigny",
+    text: "Un quartier qui bouge : marketplace sans commission, services et annonces locales pour vendre, acheter et s’entraider près de chez soi.",
+    tags: ["Marketplace sans commission", "Annonces locales", "Voisins"]
+  },
+  gps: {
+    name: "Grand Paris Sud",
+    text: "Évry, Ris-Orangis, Grigny et bientôt les villes voisines de l’agglomération. Allonssy grandit ville par ville pour que chaque fil reste vraiment local.",
+    tags: ["Évry", "Ris-Orangis", "Grigny", "Bientôt plus"]
+  }
+};
+var tabs = document.querySelectorAll(".town-tab");
+var nameEl = document.getElementById("townName");
+var textEl = document.getElementById("townText");
+var tagsEl = document.getElementById("townTags");
+tabs.forEach(function (tab, index) {
+  tab.addEventListener("keydown", function (event) {
+    if (!["ArrowLeft","ArrowRight","Home","End"].includes(event.key)) return;
+    event.preventDefault();
+    var next = event.key === "Home" ? 0 : event.key === "End" ? tabs.length-1 :
+      (index + (event.key === "ArrowRight" ? 1 : -1) + tabs.length) % tabs.length;
+    tabs[next].focus();
+    tabs[next].click();
+  });
+  tab.addEventListener("click", function () {
+    tabs.forEach(function (t) { t.setAttribute("aria-selected", "false"); });
+    tab.setAttribute("aria-selected", "true");
+    renderTown(tab);
+  });
+});
+
+function renderTown(tab) {
+    const translate = value => document.documentElement.lang === "en" ? english[value] || value : value;
+    var d = towns[tab.getAttribute("data-town")];
+    nameEl.textContent = d.name;
+    textEl.textContent = translate(d.text);
+    tagsEl.innerHTML = "";
+    d.tags.forEach(function (tag) {
+      var s = document.createElement("span");
+      s.textContent = translate(tag);
+      tagsEl.appendChild(s);
+    });
+}
+
+function setLanguage(lang) {
+  const isEnglish = lang === 'en';
+  document.documentElement.lang = lang;
+  document.title = isEnglish ? 'Allonssy — Your neighborhood network in Évry, Ris-Orangis and Grigny' : frenchTitle;
+  translations.forEach(update => update(isEnglish));
+  languageButton.lang = isEnglish ? 'fr' : 'en';
+  languageButton.textContent = isEnglish ? 'FR' : 'EN';
+  languageButton.title = isEnglish ? 'Français' : 'English';
+  languageButton.setAttribute('aria-label', isEnglish ? 'Passer au français' : 'Switch to English');
+  renderTown(document.querySelector('.town-tab[aria-selected="true"]'));
+}
+languageButton.addEventListener('click', () => {
+  setLanguage(languageButton.lang);
+  try { localStorage.setItem(languageKey, document.documentElement.lang); } catch {}
+});
+let savedLanguage;
+try { savedLanguage = localStorage.getItem(languageKey); } catch {}
+if (savedLanguage === 'en') setLanguage('en');
+</script>
+</body>
+</html>

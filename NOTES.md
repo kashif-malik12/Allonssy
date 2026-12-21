@@ -1,0 +1,7 @@
+# NOTES
+
+**STRICT RULE FOR ALL AI MODELS (Antigravity, Codex, Claude, Gemini, etc.):**
+
+- **Use ONLY `AGENTS.md`** for all project instructions, architecture, plans, notes, and updates.
+- **Do NOT create any new `.md` files** in this repository.
+- Update `AGENTS.md` directly whenever project details, architecture, commands, or status change.

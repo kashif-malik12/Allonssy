@@ -1,0 +1,60 @@
+*{box-sizing:border-box}
+:root{--accent:#185e53;--ink:#172a2a;--paper:#f8f7f1;--tint:#dcece3}
+body{margin:0;color:var(--ink);background:var(--paper);font:16px/1.6 system-ui,sans-serif}
+main{width:min(1140px,90%);margin:auto}
+button,a,input,select{font:inherit;color:inherit}
+button,a{cursor:pointer;text-underline-offset:4px}
+button,.cta{border:none;background:var(--accent);color:white;display:inline-block;font-size:.94rem;font-weight:650;border-radius:32px;padding:13px 22px;text-decoration:none}
+button:hover,.cta:hover{filter:brightness(.88)}
+nav,.row,footer,.bar{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap}
+nav,footer{padding:24px 0}
+nav{border-bottom:1px solid #0002}
+.brand{font-weight:750;display:flex;align-items:center;gap:12px;max-width:70%}
+.brand b,.lang{border:1px solid #0003;padding:6px 12px;color:var(--accent);background:transparent}
+.brand b{border-radius:50%;background:var(--accent);color:white}
+.bar{margin-top:15px;border-radius:15px;background:var(--tint);padding:10px 18px;font-size:.9rem}
+.bar button{padding:7px 15px}
+.hero{display:grid;grid-template-columns:1.55fr 1fr;gap:6%;padding:clamp(34px,6vw,88px) 0;align-items:center}
+h1,h2,h3,p{margin:0;overflow-wrap:anywhere}
+h1,h2{font:500 clamp(43px,6vw,92px)/1.02 Georgia,serif;letter-spacing:-.05em}
+h1{margin:22px 0 24px}
+h2{font-size:clamp(30px,4vw,48px)}
+h3{font-size:1.2rem}
+p{white-space:pre-line;max-width:65ch;color:#37484a}
+.lead{font-size:clamp(16px,1.65vw,20px)}
+.eyebrow{font-size:.77rem;letter-spacing:.13em;text-transform:uppercase;font-weight:750;color:var(--accent)}
+.actions{display:flex;align-items:center;gap:22px;flex-wrap:wrap;margin-top:30px}
+aside{background:var(--tint);border-radius:110px 110px 24px 24px;text-align:center;padding:36px 22px;color:var(--accent);min-width:0}
+svg{display:block;width:min(192px,65%);margin:0 auto 20px}
+aside p{margin:10px auto}
+aside a{display:block;font-weight:700;margin:12px auto;overflow-wrap:anywhere}
+section,footer{border-top:1px solid #0002}
+section{padding:40px 0 60px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(275px,100%),1fr));gap:18px;margin-top:28px}
+article{border-radius:20px;padding:28px;background:white}
+article h3{margin:10px 0}
+footer{font-size:.88rem}
+.gate{width:min(450px,100%);margin:7vh auto;background:white;border-radius:26px;padding:clamp(20px,4vw,42px);box-shadow:0 12px 38px #1231}
+.gate h1{font-size:42px}
+input,select{border:1px solid #0003;border-radius:10px;padding:12px;background:white;max-width:100%}
+input{display:block;width:100%;margin:5px 0 14px}
+form button{width:100%}
+summary{cursor:pointer;font-weight:650;margin:20px 0 12px}
+[role=alert]{color:#a23426;margin-top:16px}
+@media(max-width:740px){.hero{grid-template-columns:100%;gap:30px}aside{border-radius:24px}svg{width:115px}nav{padding:17px 0}.brand{font-size:.9rem}.bar select{width:100%}}
+
+.logo{width:clamp(58px,9vw,100px);height:72px;object-fit:contain;flex-shrink:0}
+.hours{text-align:left;margin-top:24px;padding-top:20px;border-top:1px solid #0002}
+.hours dl{margin:8px 0 0;font-size:.92rem}
+.hours dl div{display:flex;justify-content:space-between;align-items:baseline;gap:12px;padding:6px 0}
+.hours dd{margin:0;text-align:right;font-weight:600;overflow-wrap:anywhere;min-width:0}
+.portfolio{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(290px,100%),1fr));gap:16px;margin-top:28px}
+.portfolio button{display:block;overflow:hidden;padding:0;border-radius:20px;background:var(--tint)}
+.work{display:block;width:100%;aspect-ratio:4/3;max-height:460px;object-fit:cover}
+dialog{padding:10px;border:none;border-radius:18px;background:var(--paper);max-width:95vw}
+dialog form{text-align:right;margin-bottom:8px}
+dialog img{max-width:90vw;max-height:74vh;display:block;margin:auto}
+dialog::backdrop{background:#071717dc}
+@media(min-width:741px){.hero{align-items:start}.hero>div{padding-top:40px}.hero>aside{padding-top:26px}.hero svg{width:126px}}
+@media(max-width:420px){.brand{max-width:68%;gap:8px}.logo{width:48px;height:50px}.hours dl div{flex-wrap:wrap;gap:3px 10px}}
+

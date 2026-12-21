@@ -1,36 +1,67 @@
-import { supabase } from './supabase.js';
-import { t, getLang, setLang, renderLangSwitch } from './i18n.js';
+import { tileState, mountTiles, variantTile } from './variant_tiles.js';
+import { catalogEntriesByName } from './catalog_sort.js';
 
-export function renderMenuView(container, store, categories, items) {
+import { t, getLang, setLang } from './i18n.js';
+
+import { bindStorefrontCategories, renderStorefront } from './storefront.js?v=menus8';
+
+export function renderMenuView(container, store, categories, items, supabase, demoCart=[]) {
   let currentLang = getLang();
-  let cart = JSON.parse(localStorage.getItem(`allonssy_cart_${store.id}`) || '[]');
-  let activeCategory = categories[0]?.id || null;
+  localStorage.removeItem(`allonssy_cart_${store.id}`);
+  let cart = store.demo ? demoCart : JSON.parse(localStorage.getItem(`allonssy_cart_v2_${store.id}`) || '[]');
   let customizerItem = null;
+  let customizerSteps = [];
   let selectedSize = null;
-  let selectedSauce = null;
-  let selectedExtras = [];
+  let selectedSecondary = null;
+  let selectedStepChoices = {}; // { [stepIdx]: Array<{ name, price, include_free }> }
   let itemNote = '';
   let itemQty = 1;
   let isCartOpen = false;
   let activeOrder = null;
-  let orderSubscription = null;
+  let orderTrackingTimer = null;
+  let isSubmitting = false;
+  const pickupMinutes = Number(store.estimated_pickup_minutes);
+  const pickupDefault = pickupMinutes > 0 ? `Dès que possible (~${pickupMinutes} min)` : "Dès que possible";
+
+  function escapeHtml(str) {
+    return String(str ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  function getItemSteps(item) {
+    if (Array.isArray(item.option_groups) && item.option_groups.length > 0) {
+      return item.option_groups;
+    }
+    const steps = [];
+    if (Array.isArray(item.base_sauces) && item.base_sauces.length > 0) {
+      steps.push({
+        id: 'legacy_sauce',
+        title: currentLang === 'en' ? 'Base sauce' : 'Sauce de base',
+        type: 'single',
+        required: false,
+        options: item.base_sauces.map(s => ({ name: s, price: 0 }))
+      });
+    }
+    if (Array.isArray(item.extras) && item.extras.length > 0) {
+      steps.push({
+        id: 'legacy_extras',
+        title: currentLang === 'en' ? 'Supplements' : 'Suppléments',
+        type: 'multiple',
+        required: false,
+        options: item.extras.map(ex => ({ name: ex.name, price: Number(ex.price || 0) }))
+      });
+    }
+    return steps;
+  }
 
   function saveCart() {
-    localStorage.setItem(`allonssy_cart_${store.id}`, JSON.stringify(cart));
+    if(!store.demo) localStorage.setItem(`allonssy_cart_v2_${store.id}`, JSON.stringify(cart));
     
-    container.querySelectorAll('.lang-switch-btn').forEach(btn => {
-      btn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        const newLang = btn.getAttribute('data-set-lang');
-        if (newLang && newLang !== currentLang) {
-          currentLang = newLang;
-          setLang(newLang);
-          renderMenuView(container, store, categories, items);
-        }
-      });
-    });
-
-  renderCartBar();
+    renderCartBar();
     if (isCartOpen) renderCartDrawer();
   }
 
@@ -44,48 +75,120 @@ export function renderMenuView(container, store, categories, items) {
 
   function openCustomizer(item) {
     customizerItem = item;
+    customizerSteps = getItemSteps(item);
     itemQty = 1;
     itemNote = '';
-    selectedExtras = [];
+    selectedStepChoices = {};
 
     // Default size
     if (item.sizes && item.sizes.length > 0) {
       selectedSize = item.sizes[0];
     } else {
-      selectedSize = { name: 'Standard', price: item.price };
+      selectedSize = null;
     }
 
-    // Default sauce
-    if (item.base_sauces && item.base_sauces.length > 0) {
-      selectedSauce = item.base_sauces[0];
+    // Default secondary variation
+    const secOpts = item.secondary_variation?.options;
+    if (Array.isArray(secOpts) && secOpts.length > 0) {
+      selectedSecondary = secOpts[0];
     } else {
-      selectedSauce = null;
+      selectedSecondary = null;
     }
+
+    // Auto-select first option for required single-choice steps (or legacy base_sauces)
+    customizerSteps.forEach((step, idx) => {
+      if ((step.required || step.id === 'legacy_sauce') && step.type === 'single' && step.options && step.options.length > 0) {
+        const firstOpt = step.options[0];
+        selectedStepChoices[idx] = [{ name: firstOpt.name, price: Number(firstOpt.price || 0), include_free: firstOpt.include_free !== false }];
+      } else {
+        selectedStepChoices[idx] = [];
+      }
+    });
 
     renderCustomizerModal();
   }
 
+  function calculateStepCost(step, picks) {
+    if (!picks || picks.length === 0) return 0;
+    const freeCount = Math.max(0, Number(step.free_count || 0));
+    let freeUsed = 0;
+    let total = 0;
+    for (const opt of picks) {
+      const optPrice = Math.max(0, Number(opt.price || 0));
+      if (opt.include_free !== false && freeUsed < freeCount) {
+        freeUsed++;
+      } else {
+        const fallback = (opt.include_free !== false && optPrice === 0) ? Math.max(0, Number(step.extra_price || 0)) : 0;
+        total += (optPrice > 0 ? optPrice : fallback);
+      }
+    }
+    return total;
+  }
+
+  function getStepsExtrasTotal() {
+    let sum = 0;
+    customizerSteps.forEach((step, idx) => {
+      sum += calculateStepCost(step, selectedStepChoices[idx] || []);
+    });
+    return sum;
+  }
+
   function calculateModalPrice() {
     if (!customizerItem) return 0;
-    let base = selectedSize ? Number(selectedSize.price) : Number(customizerItem.price);
-    let extrasTotal = selectedExtras.reduce((s, ex) => s + Number(ex.price || 0), 0);
-    return (base + extrasTotal) * itemQty;
+    const base = selectedSize ? Number(selectedSize.price) : Number(customizerItem.price);
+    const sec = selectedSecondary ? Number(selectedSecondary.price || 0) : 0;
+    return (base + sec + getStepsExtrasTotal()) * itemQty;
   }
 
   function addToCart() {
     if (!customizerItem) return;
 
-    let basePrice = selectedSize ? Number(selectedSize.price) : Number(customizerItem.price);
-    let extrasTotal = selectedExtras.reduce((s, ex) => s + Number(ex.price || 0), 0);
-    let unitPrice = basePrice + extrasTotal;
+    // Validate required steps
+    for (let i = 0; i < customizerSteps.length; i++) {
+      const step = customizerSteps[i];
+      if (step.required && (!selectedStepChoices[i] || selectedStepChoices[i].length === 0)) {
+        const missing = document.querySelector('#customizer-modal [data-tile="'+i+'"]');
+        if (missing) missing.open = true;
+        alert(currentLang === 'en' ? `Please select an option for "${step.title}".` : `Veuillez choisir une option pour "${step.title}".`);
+        return;
+      }
+    }
+
+    const basePrice = selectedSize ? Number(selectedSize.price) : Number(customizerItem.price);
+    const secPrice = selectedSecondary ? Number(selectedSecondary.price || 0) : 0;
+    const unitPrice = basePrice + secPrice + getStepsExtrasTotal();
+
+    const selectedOptions = [];
+    let legacySauce = null;
+    const legacyExtras = [];
+
+    customizerSteps.forEach((step, idx) => {
+      const picks = selectedStepChoices[idx] || [];
+      if (picks.length > 0) {
+        const stepCost = calculateStepCost(step, picks);
+        selectedOptions.push({
+          step: step.title,
+          choices: picks.map(p => ({ name: p.name, price: Number(p.price || 0), include_free: p.include_free !== false })),
+          extra_surcharge: stepCost
+        });
+        if (step.id === 'legacy_sauce') {
+          legacySauce = picks[0].name;
+        } else if (step.id === 'legacy_extras') {
+          picks.forEach(p => legacyExtras.push({ name: p.name, price: Number(p.price || 0) }));
+        }
+      }
+    });
 
     const cartLine = {
       id: Math.random().toString(36).substring(2, 9),
       item_id: customizerItem.id,
       name: customizerItem.name,
       selected_size: selectedSize ? selectedSize.name : null,
-      selected_sauce: selectedSauce,
-      selected_extras: [...selectedExtras],
+      selected_secondary: selectedSecondary ? selectedSecondary.name : null,
+      selected_secondary_title: customizerItem.secondary_variation?.title || null,
+      selected_sauce: legacySauce,
+      selected_extras: legacyExtras,
+      selected_options: selectedOptions,
       unit_price: unitPrice,
       quantity: itemQty,
       notes: itemNote.trim() || null
@@ -98,12 +201,14 @@ export function renderMenuView(container, store, categories, items) {
 
   function closeCustomizer() {
     customizerItem = null;
+    customizerSteps = [];
     const modal = document.getElementById('customizer-modal');
     if (modal) modal.remove();
   }
 
   function renderCustomizerModal() {
     let existing = document.getElementById('customizer-modal');
+    const previousTiles = tileState(existing);
     if (existing) existing.remove();
 
     if (!customizerItem) return;
@@ -113,77 +218,143 @@ export function renderMenuView(container, store, categories, items) {
     modal.className = 'fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/60 backdrop-blur-sm p-0 sm:p-4 animate-fade-in';
 
     const currentPrice = calculateModalPrice();
+    const hasSizes = customizerItem.sizes && customizerItem.sizes.length > 0;
+    const sizeGridCols = hasSizes
+      ? (customizerItem.sizes.length === 1 ? 'grid-cols-1' : customizerItem.sizes.length === 2 ? 'grid-cols-2' : 'grid-cols-2 sm:grid-cols-3')
+      : 'grid-cols-1';
+    const secVar = customizerItem.secondary_variation;
+    const hasSecondary = secVar && Array.isArray(secVar.options) && secVar.options.length > 0;
+    const secGridCols = hasSecondary
+      ? (secVar.options.length === 1 ? 'grid-cols-1' : secVar.options.length === 2 ? 'grid-cols-2' : 'grid-cols-2 sm:grid-cols-3')
+      : 'grid-cols-1';
 
     modal.innerHTML = `
       <div class="bg-white w-full max-w-lg rounded-t-3xl sm:rounded-3xl max-h-[92vh] flex flex-col overflow-hidden shadow-2xl safe-bottom">
         <div class="w-10 h-1 bg-slate-300 rounded-full mx-auto mt-2.5 mb-1 sm:hidden shrink-0"></div>
         <!-- Header -->
-        <div class="p-4 sm:p-5 border-b border-slate-100 flex items-start justify-between bg-slate-50/70 shrink-0">
-          <div class="pr-3">
-            <h3 class="text-lg sm:text-xl font-black text-slate-900 leading-tight">${customizerItem.name}</h3>
-            ${customizerItem.description ? `<p class="text-xs text-slate-500 mt-1 line-clamp-2 leading-relaxed">${customizerItem.description}</p>` : ''}
+        <div class="border-b border-slate-100 bg-slate-50/70 shrink-0">
+          ${customizerItem.image_url ? `
+            <div class="w-full h-44 sm:h-52 overflow-hidden bg-slate-200">
+              <img src="${escapeHtml(customizerItem.image_url)}" alt="${escapeHtml(customizerItem.name)}" class="w-full h-full object-cover">
+            </div>
+          ` : ''}
+          <div class="p-4 sm:p-5 flex items-start justify-between">
+            <div class="pr-3">
+              <h3 class="text-lg sm:text-xl font-black text-slate-900 leading-tight">${escapeHtml(customizerItem.name)}</h3>
+              ${customizerItem.description ? `<p class="text-xs text-slate-500 mt-1 line-clamp-2 leading-relaxed">${escapeHtml(customizerItem.description)}</p>` : ''}
+            </div>
+            <button id="close-modal-btn" class="p-2 text-slate-400 hover:text-slate-700 bg-white rounded-full shadow-sm border border-slate-200 shrink-0">
+              <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
+            </button>
           </div>
-          <button id="close-modal-btn" class="p-2 text-slate-400 hover:text-slate-700 bg-white rounded-full shadow-sm border border-slate-200 shrink-0">
-            <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
-          </button>
         </div>
 
         <!-- Options Body -->
-        <div class="p-5 overflow-y-auto space-y-6 flex-1 text-sm">
-          <!-- Size Selector -->
-          ${customizerItem.sizes && customizerItem.sizes.length > 0 ? `
-            <div>
-              <label class="block font-bold text-slate-900 mb-2">Choisir la taille <span class="text-xs font-normal text-orange-600 bg-orange-50 px-2 py-0.5 rounded-full ml-1">Obligatoire</span></label>
-              <div class="grid grid-cols-3 gap-2.5">
-                ${customizerItem.sizes.map((s, idx) => `
+        <div data-options-body class="p-5 overflow-y-auto space-y-3 flex-1 text-sm">
+          <!-- Size / Variation Selector -->
+          ${hasSizes ? `
+              ${variantTile('size',currentLang==='en'?'Size':'Format',selectedSize?[selectedSize]:[], '',0,null,escapeHtml)}
+              <div class="grid ${sizeGridCols} gap-2.5">
+                ${catalogEntriesByName(customizerItem.sizes).map(([idx, s]) => `
                   <button type="button" data-size-idx="${idx}" class="size-btn p-3 rounded-xl border text-left transition-all ${selectedSize?.name === s.name ? 'border-orange-500 bg-orange-50/60 ring-2 ring-orange-500/20' : 'border-slate-200 hover:border-slate-300'}">
-                    <div class="font-bold text-slate-900">${s.name}</div>
+                    <div class="font-bold text-slate-900">${escapeHtml(s.name)}</div>
                     <div class="text-xs text-slate-600 font-semibold mt-1">${Number(s.price).toFixed(2)} €</div>
                   </button>
                 `).join('')}
               </div>
-            </div>
+              </div></details>
           ` : ''}
 
-          <!-- Base Sauce Selector -->
-          ${customizerItem.base_sauces && customizerItem.base_sauces.length > 0 ? `
-            <div>
-              <label class="block font-bold text-slate-900 mb-2">Sauce de base</label>
-              <div class="grid grid-cols-2 gap-2.5">
-                ${customizerItem.base_sauces.map((sauce) => `
-                  <button type="button" data-sauce="${sauce}" class="sauce-btn p-3 rounded-xl border text-center font-medium transition-all ${selectedSauce === sauce ? 'border-orange-500 bg-orange-50/60 text-orange-900 font-bold ring-2 ring-orange-500/20' : 'border-slate-200 text-slate-700 hover:border-slate-300'}">
-                    ${sauce}
-                  </button>
-                `).join('')}
-              </div>
-            </div>
-          ` : ''}
-
-          <!-- Extras Checkboxes -->
-          ${customizerItem.extras && customizerItem.extras.length > 0 ? `
-            <div>
-              <label class="block font-bold text-slate-900 mb-2">Suppléments (Optionnels)</label>
-              <div class="space-y-2">
-                ${customizerItem.extras.map((ex, idx) => {
-                  const isChecked = selectedExtras.some(e => e.name === ex.name);
+          <!-- Secondary Variation Selector (e.g. Seul / Avec Boisson / Frites + Boisson) -->
+          ${hasSecondary ? `
+              ${variantTile('secondary',secVar.title || 'Options',selectedSecondary?[selectedSecondary]:[], '',Number(selectedSecondary?.price||0),null,escapeHtml)}
+              <div class="grid ${secGridCols} gap-2.5">
+                ${catalogEntriesByName(secVar.options).map(([idx, opt]) => {
+                  const p = Number(opt.price || 0);
                   return `
-                    <label class="flex items-center justify-between p-3 rounded-xl border ${isChecked ? 'border-orange-500 bg-orange-50/40' : 'border-slate-200 hover:border-slate-300'} cursor-pointer">
-                      <div class="flex items-center space-x-3">
-                        <input type="checkbox" data-extra-idx="${idx}" class="extra-cb w-4 h-4 text-orange-600 rounded border-slate-300 focus:ring-orange-500" ${isChecked ? 'checked' : ''}>
-                        <span class="font-medium text-slate-800">${ex.name}</span>
-                      </div>
-                      <span class="font-semibold text-slate-700">+${Number(ex.price).toFixed(2)} €</span>
-                    </label>
+                    <button type="button" data-sec-idx="${idx}" class="sec-btn p-3 rounded-xl border text-left transition-all ${selectedSecondary?.name === opt.name ? 'border-orange-500 bg-orange-50/60 ring-2 ring-orange-500/20' : 'border-slate-200 hover:border-slate-300'}">
+                      <div class="font-bold text-slate-900 text-xs sm:text-sm">${escapeHtml(opt.name)}</div>
+                      <div class="text-xs font-semibold mt-1 ${p > 0 ? 'text-orange-600' : 'text-emerald-600'}">${p > 0 ? `+${p.toFixed(2)} €` : (currentLang === 'en' ? 'Included' : 'Inclus')}</div>
+                    </button>
                   `;
                 }).join('')}
               </div>
-            </div>
+              </div></details>
           ` : ''}
+
+          <!-- Dynamic Steps (Sauce, Fries, Supplements, Custom...) -->
+          ${customizerSteps.map((step,stepIdx) => {
+            const currentPicks = selectedStepChoices[stepIdx] || [];
+            const isSingle = step.type === 'single';
+            const freeCount = Math.max(0, Number(step.free_count || 0));
+            const freePicksCount = currentPicks.filter(p => p.include_free !== false).length;
+            const freeRemaining = Math.max(0, freeCount - freePicksCount);
+            const stepCost = calculateStepCost(step, currentPicks);
+            const freePicks = currentPicks.filter(pick => pick.include_free !== false).slice(0, freeCount);
+            return `
+                ${variantTile(stepIdx, step.title, currentPicks,
+                    [step.required ? (currentLang==='en'?'Required':'Obligatoire') : (currentLang==='en'?'Optional':'Facultatif'),
+                     freeCount ? freeCount + (currentLang==='en'?' free':' inclus') : step.options.length + (currentLang==='en'?' choices':' choix')].join(' · '),
+                    stepCost,step.image_url || step.options.find(o=>o.image_url)?.image_url,escapeHtml)}
+                ${freeCount > 0 ? `
+                  <div class="mb-2 text-[11px] font-semibold flex items-center justify-between px-2.5 py-1.5 rounded-lg ${stepCost > 0 ? 'bg-orange-50 text-orange-800 border border-orange-200' : 'bg-emerald-50 text-emerald-800 border border-emerald-200'}">
+                    <span>
+                      ${currentLang === 'en' ? `${freeCount} free included (extra priced per item)` : `${freeCount} gratuit${freeCount > 1 ? 's' : ''} inclus (suppl. au tarif de l'option)`}
+                    </span>
+                    ${currentPicks.length > 0 ? `
+                      <span>${stepCost > 0 ? `+${stepCost.toFixed(2)} €` : (currentLang === 'en' ? `${Math.min(freePicksCount, freeCount)}/${freeCount} free` : `${Math.min(freePicksCount, freeCount)}/${freeCount} gratuit`)}</span>
+                    ` : ''}
+                  </div>
+                ` : ''}
+
+                ${isSingle ? `
+                  <div class="grid grid-cols-2 gap-2">
+                    ${catalogEntriesByName(step.options || []).map(([optIdx, opt]) => {
+                      const isSelected = currentPicks.some(p => p.name === opt.name);
+                      const optPrice = Number(opt.price || 0);
+                      const isFreeEligible = opt.include_free !== false && freeCount > 0;
+                      const priceLabel = isFreeEligible
+                        ? (currentLang === 'en' ? 'Free' : 'Gratuit')
+                        : (optPrice > 0 ? `+${optPrice.toFixed(2)}€` : (currentLang === 'en' ? 'Incl.' : 'Inclus'));
+                      return `
+                        <button type="button" data-step-idx="${stepIdx}" data-opt-idx="${optIdx}" class="step-single-btn p-3 rounded-xl border text-left transition-all flex items-center justify-between gap-2 ${isSelected ? 'border-orange-500 bg-orange-50/70 text-orange-950 ring-2 ring-orange-500/20' : 'border-slate-200 text-slate-700 hover:border-slate-300'}">
+                          ${opt.image_url ? `<img alt="" class="w-8 h-8 object-cover rounded-lg shrink-0" src="${escapeHtml(opt.image_url)}">` : ''}<span class="font-semibold text-xs sm:text-sm truncate">${escapeHtml(opt.name)}</span>
+                          <span class="text-xs font-bold shrink-0 ${isFreeEligible ? 'text-emerald-600' : optPrice > 0 ? 'text-orange-600' : 'text-slate-400'}">${priceLabel}</span>
+                        </button>
+                      `;
+                    }).join('')}
+                  </div>
+                ` : `
+                  <div class="space-y-2">
+                    ${catalogEntriesByName(step.options || []).map(([optIdx, opt]) => {
+                      const isChecked = currentPicks.some(p => p.name === opt.name);
+                      const optPrice = Number(opt.price || 0);
+                      const isFreeEligible = opt.include_free !== false && freeCount > 0;
+                      const coveredByFree = freePicks.some(pick => pick.name === opt.name);
+                      const showAsFree = isFreeEligible && (coveredByFree || (!isChecked && freeRemaining > 0));
+                      const badgeText = showAsFree
+                        ? (currentLang === 'en' ? 'Free' : 'Gratuit')
+                        : (optPrice > 0 ? `+${optPrice.toFixed(2)} €` : (currentLang === 'en' ? 'Free' : 'Inclus'));
+                      return `
+                        <label class="flex items-center justify-between p-3 rounded-xl border ${isChecked ? 'border-orange-500 bg-orange-50/40' : 'border-slate-200 hover:border-slate-300'} cursor-pointer">
+                          <div class="flex items-center space-x-3">
+                            <input type="checkbox" data-step-idx="${stepIdx}" data-opt-idx="${optIdx}" class="step-multi-cb w-4 h-4 text-orange-600 rounded border-slate-300 focus:ring-orange-500" ${isChecked ? 'checked' : ''}>
+                            ${opt.image_url ? `<img alt="" class="w-8 h-8 object-cover rounded-lg shrink-0" src="${escapeHtml(opt.image_url)}">` : ''}<span class="font-medium text-slate-800">${escapeHtml(opt.name)}</span>
+                          </div>
+                          <span class="font-semibold ${showAsFree ? 'text-emerald-600' : optPrice > 0 ? 'text-orange-600' : 'text-slate-400'}">${badgeText}</span>
+                        </label>
+                      `;
+                    }).join('')}
+                  </div>
+                `}
+              </div></details>
+            `;
+          }).join('')}
 
           <!-- Special Note -->
           <div>
-            <label class="block font-bold text-slate-900 mb-2">Instructions spéciales</label>
-            <input type="text" id="item-note-input" placeholder="Ex: Sans oignons, bien cuit..." value="${itemNote}" class="w-full px-4 py-2.5 rounded-xl border border-slate-200 focus:ring-2 focus:ring-orange-500 focus:border-orange-500 text-sm">
+            <label class="block font-bold text-slate-900 mb-2">${currentLang === 'en' ? 'Special instructions' : 'Instructions spéciales'}</label>
+            <input type="text" id="item-note-input" placeholder="Ex: Sans oignons, bien cuit..." value="${escapeHtml(itemNote)}" class="w-full px-4 py-2.5 rounded-xl border border-slate-200 focus:ring-2 focus:ring-orange-500 focus:border-orange-500 text-sm">
           </div>
         </div>
 
@@ -196,7 +367,7 @@ export function renderMenuView(container, store, categories, items) {
           </div>
 
           <button id="add-to-cart-btn" class="flex-1 bg-orange-600 hover:bg-orange-700 text-white font-bold py-3.5 px-6 rounded-xl shadow-lg shadow-orange-600/25 flex items-center justify-between transition-transform active:scale-[0.98]">
-            <span>Ajouter au panier</span>
+            <span>${currentLang === 'en' ? 'Add to cart' : 'Ajouter au panier'}</span>
             <span id="modal-price-display">${currentPrice.toFixed(2)} €</span>
           </button>
         </div>
@@ -204,6 +375,7 @@ export function renderMenuView(container, store, categories, items) {
     `;
 
     document.body.appendChild(modal);
+    mountTiles(modal,previousTiles);
 
     // Event bindings
     modal.querySelector('#close-modal-btn').addEventListener('click', closeCustomizer);
@@ -220,23 +392,45 @@ export function renderMenuView(container, store, categories, items) {
       });
     });
 
-    // Sauce selection
-    modal.querySelectorAll('.sauce-btn').forEach(btn => {
+    // Secondary variation selection
+    modal.querySelectorAll('.sec-btn').forEach(btn => {
       btn.addEventListener('click', () => {
-        selectedSauce = btn.getAttribute('data-sauce');
+        const idx = Number(btn.getAttribute('data-sec-idx'));
+        selectedSecondary = customizerItem.secondary_variation.options[idx];
         renderCustomizerModal();
       });
     });
 
-    // Extras selection
-    modal.querySelectorAll('.extra-cb').forEach(cb => {
-      cb.addEventListener('change', () => {
-        const idx = Number(cb.getAttribute('data-extra-idx'));
-        const extra = customizerItem.extras[idx];
-        if (cb.checked) {
-          selectedExtras.push(extra);
+    // Single-choice step buttons
+    modal.querySelectorAll('.step-single-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const stepIdx = Number(btn.getAttribute('data-step-idx'));
+        const optIdx = Number(btn.getAttribute('data-opt-idx'));
+        const step = customizerSteps[stepIdx];
+        const opt = step?.options?.[optIdx];
+        if (!opt) return;
+        const already = (selectedStepChoices[stepIdx] || []).some(p => p.name === opt.name);
+        if (already && !step.required) {
+          selectedStepChoices[stepIdx] = [];
         } else {
-          selectedExtras = selectedExtras.filter(e => e.name !== extra.name);
+          selectedStepChoices[stepIdx] = [{ name: opt.name, price: Number(opt.price || 0), include_free: opt.include_free !== false }];
+        }
+        renderCustomizerModal();
+      });
+    });
+
+    // Multi-choice step checkboxes
+    modal.querySelectorAll('.step-multi-cb').forEach(cb => {
+      cb.addEventListener('change', () => {
+        const stepIdx = Number(cb.getAttribute('data-step-idx'));
+        const optIdx = Number(cb.getAttribute('data-opt-idx'));
+        const opt = customizerSteps[stepIdx]?.options?.[optIdx];
+        if (!opt) return;
+        const list = selectedStepChoices[stepIdx] || [];
+        if (cb.checked) {
+          selectedStepChoices[stepIdx] = [...list.filter(p => p.name !== opt.name), { name: opt.name, price: Number(opt.price || 0), include_free: opt.include_free !== false }];
+        } else {
+          selectedStepChoices[stepIdx] = list.filter(p => p.name !== opt.name);
         }
         renderCustomizerModal();
       });
@@ -267,36 +461,7 @@ export function renderMenuView(container, store, categories, items) {
   }
 
   function renderCartBar() {
-    let bar = document.getElementById('floating-cart-bar');
-    const total = getCartTotal();
-    const count = getCartItemCount();
-
-    if (count === 0 || activeOrder) {
-      if (bar) bar.remove();
-      return;
-    }
-
-    if (!bar) {
-      bar = document.createElement('div');
-      bar.id = 'floating-cart-bar';
-      bar.className = 'fixed bottom-3 sm:bottom-4 left-3 right-3 sm:left-4 sm:right-4 z-40 max-w-lg mx-auto safe-bottom';
-      document.body.appendChild(bar);
-    }
-
-    bar.innerHTML = `
-      <button id="open-cart-drawer-btn" class="w-full bg-slate-900 hover:bg-black text-white p-4 rounded-2xl shadow-xl flex items-center justify-between transition-transform active:scale-[0.99] border border-slate-800">
-        <div class="flex items-center space-x-3">
-          <span class="w-8 h-8 rounded-full bg-orange-600 font-bold flex items-center justify-center text-xs">${count}</span>
-          <span class="font-bold text-sm tracking-wide">Voir mon panier</span>
-        </div>
-        <div class="font-extrabold text-base text-orange-400">${total.toFixed(2)} €</div>
-      </button>
-    `;
-
-    bar.querySelector('#open-cart-drawer-btn').addEventListener('click', () => {
-      isCartOpen = true;
-      renderCartDrawer();
-    });
+    container.querySelector('#storefront-cart-count').textContent = getCartItemCount();
   }
 
   function renderCartDrawer() {
@@ -310,6 +475,23 @@ export function renderMenuView(container, store, categories, items) {
     drawer.className = 'fixed inset-0 z-50 flex justify-end bg-black/60 backdrop-blur-sm animate-fade-in';
 
     const total = getCartTotal();
+
+    if (cart.length === 0) {
+      drawer.innerHTML = `<div class="bg-white w-full max-w-md h-full p-6 shadow-2xl" role="dialog" aria-modal="true" aria-labelledby="empty-cart-title">
+        <h2 id="empty-cart-title" class="text-xl font-bold">${currentLang === 'en' ? 'Your cart is empty' : 'Votre panier est vide'}</h2>
+        <button type="button" class="mt-4 px-4 py-2 bg-slate-900 rounded-md text-white">${currentLang === 'en' ? 'Browse the menu' : 'Voir la carte'}</button>
+      </div>`;
+      document.body.appendChild(drawer);
+      const button = drawer.querySelector('button');
+      button.addEventListener('click', () => {
+        isCartOpen = false;
+        drawer.remove();
+        document.getElementById('menu')?.scrollIntoView();
+        container.querySelector('#storefront-cart')?.focus({ preventScroll: true });
+      });
+      button.focus();
+      return;
+    }
 
     drawer.innerHTML = `
       <div class="bg-white w-full max-w-md h-full flex flex-col shadow-2xl">
@@ -330,12 +512,18 @@ export function renderMenuView(container, store, categories, items) {
             <div class="p-3.5 rounded-xl border border-slate-100 bg-slate-50/50 flex flex-col space-y-2">
               <div class="flex justify-between items-start">
                 <div>
-                  <h4 class="font-bold text-slate-900">${line.name}</h4>
+                  <h4 class="font-bold text-slate-900">${escapeHtml(line.name)}</h4>
                   <div class="text-xs text-slate-500 space-y-0.5 mt-0.5">
-                    ${line.selected_size ? `<div>Taille: <span class="font-semibold text-slate-700">${line.selected_size}</span></div>` : ''}
-                    ${line.selected_sauce ? `<div>Sauce: <span class="font-semibold text-slate-700">${line.selected_sauce}</span></div>` : ''}
-                    ${line.selected_extras && line.selected_extras.length > 0 ? `<div>Suppléments: ${line.selected_extras.map(e => e.name).join(', ')}</div>` : ''}
-                    ${line.notes ? `<div class="italic text-orange-600 font-medium">"${line.notes}"</div>` : ''}
+                    ${line.selected_size ? `<div>Format: <span class="font-semibold text-slate-700">${escapeHtml(line.selected_size)}</span></div>` : ''}
+                    ${line.selected_secondary ? `<div>${escapeHtml(line.selected_secondary_title || 'Formule')}: <span class="font-semibold text-slate-700">${escapeHtml(line.selected_secondary)}</span></div>` : ''}
+                    ${line.selected_options && line.selected_options.length > 0
+                      ? line.selected_options.map(g => `<div>${escapeHtml(g.step)}: <span class="font-semibold text-slate-700">${g.choices.map(c => escapeHtml(c.name)).join(', ')}${Number(g.extra_surcharge) > 0 ? ` (+${Number(g.extra_surcharge).toFixed(2)}€)` : ''}</span></div>`).join('')
+                      : `
+                        ${line.selected_sauce ? `<div>Sauce: <span class="font-semibold text-slate-700">${escapeHtml(line.selected_sauce)}</span></div>` : ''}
+                        ${line.selected_extras && line.selected_extras.length > 0 ? `<div>Suppléments: ${line.selected_extras.map(e => escapeHtml(e.name)).join(', ')}</div>` : ''}
+                      `
+                    }
+                    ${line.notes ? `<div class="italic text-orange-600 font-medium">"${escapeHtml(line.notes)}"</div>` : ''}
                   </div>
                 </div>
                 <div class="font-bold text-slate-900">${(line.unit_price * line.quantity).toFixed(2)} €</div>
@@ -358,16 +546,16 @@ export function renderMenuView(container, store, categories, items) {
             <h3 class="font-bold text-slate-900">Coordonnées pour le retrait</h3>
             <div>
               <label class="block text-xs font-semibold text-slate-600 mb-1">Votre Nom & Prénom *</label>
-              <input type="text" id="cust-name-input" placeholder="Ex: Karim Dupont" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:ring-2 focus:ring-orange-500 text-sm">
+              <input type="text" id="cust-name-input" ${store.demo?'value="Alex Demo" readonly':''} placeholder="Ex: Karim Dupont" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:ring-2 focus:ring-orange-500 text-sm">
             </div>
             <div>
               <label class="block text-xs font-semibold text-slate-600 mb-1">Téléphone (pour vous avertir) *</label>
-              <input type="tel" id="cust-phone-input" placeholder="06 12 34 56 78" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:ring-2 focus:ring-orange-500 text-sm">
+              <input type="tel" id="cust-phone-input" ${store.demo?'value="00 00 00 00 00" readonly':''} placeholder="06 12 34 56 78" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:ring-2 focus:ring-orange-500 text-sm">
             </div>
             <div>
               <label class="block text-xs font-semibold text-slate-600 mb-1">Heure de retrait souhaitée</label>
               <select id="cust-time-select" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:ring-2 focus:ring-orange-500 text-sm bg-white">
-                <option value="Dès que possible (~20 min)">Dès que possible (~20 min)</option>
+                <option value="${escapeHtml(pickupDefault)}">${escapeHtml(pickupDefault)}</option>
                 <option value="Dans 30 minutes">Dans 30 minutes</option>
                 <option value="Dans 45 minutes">Dans 45 minutes</option>
                 <option value="Dans 1 heure">Dans 1 heure</option>
@@ -444,13 +632,14 @@ export function renderMenuView(container, store, categories, items) {
   }
 
   async function submitOrder() {
+    if (isSubmitting || !cart.length || store.accepting_orders === false) return;
     const nameInput = document.getElementById('cust-name-input');
     const phoneInput = document.getElementById('cust-phone-input');
     const timeSelect = document.getElementById('cust-time-select');
 
     const name = nameInput?.value.trim();
     const phone = phoneInput?.value.trim();
-    const pickupTime = timeSelect?.value || 'Dès que possible (~20 min)';
+    const pickupTime = timeSelect?.value || pickupDefault;
 
     if (!name || name.length < 2) {
       alert('Veuillez renseigner votre nom pour le retrait.');
@@ -464,6 +653,7 @@ export function renderMenuView(container, store, categories, items) {
       return;
     }
 
+    isSubmitting = true;
     const submitBtn = document.getElementById('submit-order-btn');
     if (submitBtn) {
       submitBtn.disabled = true;
@@ -471,83 +661,69 @@ export function renderMenuView(container, store, categories, items) {
     }
 
     try {
-      const total = getCartTotal();
-
-      // 1. Insert order
-      const { data: orderData, error: orderError } = await supabase
-        .from('restaurant_orders')
-        .insert({
-          store_id: store.id,
-          customer_name: name,
-          customer_phone: phone,
-          order_type: 'takeaway',
-          pickup_time: pickupTime,
-          status: 'received',
-          payment_method: 'at_pickup',
-          payment_status: 'pending',
-          total_price: total
-        })
-        .select()
-        .single();
-
-      if (orderError) throw orderError;
-
-      // 2. Insert order items
-      const orderItemsToInsert = cart.map(line => ({
-        order_id: orderData.id,
-        item_name: line.name,
+      const lines = cart.map(line => ({
+        test_mode: !!store.is_test_mode,
+        item_id: line.item_id,
         selected_size: line.selected_size,
+        selected_secondary: line.selected_secondary || null,
         selected_sauce: line.selected_sauce,
-        selected_extras: line.selected_extras,
+        selected_extras: line.selected_extras || [],
+        selected_options: line.selected_options || [],
         quantity: line.quantity,
         unit_price: line.unit_price,
-        total_price: line.unit_price * line.quantity,
         notes: line.notes
       }));
-
-      const { error: itemsError } = await supabase
-        .from('restaurant_order_items')
-        .insert(orderItemsToInsert);
-
-      if (itemsError) throw itemsError;
+      const { data: orderData, error } = await supabase.rpc('restaurant_pickup_submit', {
+        p_store_id: store.id, p_name: name, p_phone: phone, p_pickup: pickupTime, p_lines: lines
+      });
+      if (error) throw error;
 
       // Success: clear cart & show confirmation
       cart = [];
-      saveCart();
       isCartOpen = false;
+      saveCart();
       renderCartDrawer();
 
-      activeOrder = orderData;
+      activeOrder = { ...orderData, customer_name: name, customer_phone: phone, pickup_time: pickupTime };
       listenToOrder(orderData.id);
       renderOrderTrackingModal();
 
     } catch (err) {
+      if(store.demo&&err?.message==='Demo menu changed'){
+        alert(currentLang==='en'?'The menu changed. Review your cart before ordering.':'La carte a changé. Vérifiez le panier avant de commander.');
+        renderCartDrawer();return;
+      }
       console.error('Order placement failed:', err);
       alert("Une erreur est survenue lors de l'enregistrement de votre commande. Veuillez réessayer.");
       if (submitBtn) {
         submitBtn.disabled = false;
         submitBtn.innerText = 'Confirmer la commande';
       }
+    } finally {
+      isSubmitting = false;
     }
   }
 
   function listenToOrder(orderId) {
-    if (orderSubscription) {
-      supabase.removeChannel(orderSubscription);
-    }
-
-    orderSubscription = supabase
-      .channel(`order_tracking_${orderId}`)
-      .on('postgres_changes', {
-        event: 'UPDATE',
-        schema: 'public',
-        table: 'restaurant_orders',
-        filter: `id=eq.${orderId}`
-      }, (payload) => {
-        activeOrder = payload.new;
+    clearInterval(orderTrackingTimer);
+    orderTrackingTimer = setInterval(async () => {
+      const { data: status, error } = await supabase.rpc('restaurant_pickup_status', {
+        p_store_id: store.id, p_order_id: orderId
+      });
+      if (error || !status || activeOrder?.id !== orderId || orderTrackingTimer === null) return;
+      if(store.demo&&status==='reset'){
+        clearInterval(orderTrackingTimer);orderTrackingTimer=null;
+        activeOrder=null;document.getElementById('order-tracking-modal')?.remove();return;
+      }
+      if (status !== activeOrder.status) {
+        activeOrder.status = status;
         renderOrderTrackingModal();
-      })
-      .subscribe();
+      }
+      if (['completed', 'cancelled'].includes(status)) {
+        clearInterval(orderTrackingTimer);
+        orderTrackingTimer = null;
+      }
+    }, store.demo?1800:5000);
   }
 
   function renderOrderTrackingModal() {
@@ -587,6 +763,15 @@ export function renderMenuView(container, store, categories, items) {
       }
     };
 
+    if(store.demo){
+      const descriptions=currentLang==='en'
+        ? ['Demo order received','Preparing your demo order','Demo order ready','Demo complete']
+        : ['Commande démo reçue','Préparation en cours','Commande démo prête','Démo terminée'];
+      ['received','preparing','ready','completed'].forEach((key,i)=>{
+        statusMap[key].label=descriptions[i];
+        statusMap[key].desc=supabase.pair.guest?(currentLang==='en'?'Demo only. No real order was placed.':'Démonstration uniquement. Aucune commande réelle.') : currentLang==='en'?'Connected to the demo POS. No real order was placed.':'Reliée à la caisse de démo. Aucune commande réelle.';
+      });
+    }
     const st = statusMap[activeOrder.status] || statusMap.received;
 
     modal.innerHTML = `
@@ -596,8 +781,9 @@ export function renderMenuView(container, store, categories, items) {
         </div>
 
         <div>
-          <span class="text-xs uppercase tracking-wider font-extrabold text-slate-400">Numéro de Commande</span>
-          <div class="text-4xl font-black text-slate-900 tracking-tight mt-1">#${activeOrder.order_number}</div>
+          ${store.is_test_mode ? `<div class="inline-block bg-amber-100 text-amber-900 border border-amber-300 text-[10px] font-black px-2.5 py-0.5 rounded-full mb-2">🧪 MODE TEST (FICTIF)</div>` : ''}
+          <span class="block text-xs uppercase tracking-wider font-extrabold text-slate-400">Numéro de Commande</span>
+          <div class="text-4xl font-black text-slate-900 tracking-tight mt-1">#${activeOrder.daily_number == null ? activeOrder.order_number : String(activeOrder.daily_number).padStart(3, '0')}</div>
         </div>
 
         <!-- Status Card -->
@@ -613,15 +799,15 @@ export function renderMenuView(container, store, categories, items) {
         <div class="bg-slate-50 rounded-2xl p-4 text-xs text-slate-600 space-y-2 text-left border border-slate-100">
           <div class="flex justify-between">
             <span class="text-slate-500">Client :</span>
-            <span class="font-bold text-slate-900">${activeOrder.customer_name}</span>
+            <span class="font-bold text-slate-900">${escapeHtml(activeOrder.customer_name)}</span>
           </div>
           <div class="flex justify-between">
             <span class="text-slate-500">Téléphone :</span>
-            <span class="font-bold text-slate-900">${activeOrder.customer_phone}</span>
+            <span class="font-bold text-slate-900">${escapeHtml(activeOrder.customer_phone)}</span>
           </div>
           <div class="flex justify-between">
             <span class="text-slate-500">Heure souhaitée :</span>
-            <span class="font-bold text-orange-600">${activeOrder.pickup_time || 'Dès que possible'}</span>
+            <span class="font-bold text-orange-600">${escapeHtml(activeOrder.pickup_time || 'Dès que possible')}</span>
           </div>
           <div class="flex justify-between pt-2 border-t border-slate-200">
             <span class="text-slate-500 font-bold">Total à payer au retrait :</span>
@@ -629,6 +815,7 @@ export function renderMenuView(container, store, categories, items) {
           </div>
         </div>
 
+        ${store.demo&&!supabase.pair.guest?`<a class="block text-center text-teal-800 underline font-bold mb-3" target="_blank" rel="noopener noreferrer" href="${supabase.pair.link(false)}">${currentLang==='en'?'Open paired POS ↗':'Ouvrir la caisse associée ↗'}</a>`:''}
         <button id="close-tracking-btn" class="w-full bg-slate-900 hover:bg-black text-white font-bold py-3.5 rounded-xl shadow-md transition-colors">
           Nouvelle commande
         </button>
@@ -639,119 +826,23 @@ export function renderMenuView(container, store, categories, items) {
 
     modal.querySelector('#close-tracking-btn').addEventListener('click', () => {
       activeOrder = null;
-      if (orderSubscription) supabase.removeChannel(orderSubscription);
+      clearInterval(orderTrackingTimer);
+      orderTrackingTimer = null;
       modal.remove();
     });
   }
 
-  // Initial Main Render
-  container.innerHTML = `
-    <!-- Restaurant Header -->
-    <header class="bg-white/95 backdrop-blur-md border-b border-slate-100 shadow-sm sticky top-0 z-30">
-      <div class="max-w-5xl mx-auto px-4 py-3 sm:py-4">
-        <!-- Top Row: Brand & Status & Quick POS access -->
-        <div class="flex items-center justify-between gap-2">
-          <div class="flex items-center space-x-2 min-w-0">
-            <h1 class="text-xl sm:text-2xl font-black text-slate-900 tracking-tight truncate">${store.name}</h1>
-            <span class="bg-emerald-100 text-emerald-800 text-[10px] font-extrabold px-2 py-0.5 rounded-full uppercase tracking-wider shrink-0">Ouvert</span>
-          </div>
-
-          <div class="flex items-center space-x-2 shrink-0">
-            ${renderLangSwitch(currentLang)}
-            <a href="#pos" class="text-xs font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 px-3 py-1.5 rounded-xl flex items-center space-x-1.5 transition-colors shrink-0 border border-slate-200">
-              <svg class="w-3.5 h-3.5 text-slate-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"/></svg>
-              <span class="hidden sm:inline">Espace</span><span>Caisse / POS</span>
-            </a>
-          </div>
-        </div>
-
-        <!-- Info Row: Address & Phone -->
-        <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-500 mt-1.5">
-          <a href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(store.address + ' ' + store.city)}" target="_blank" rel="noopener noreferrer" class="hover:text-slate-800 flex items-center space-x-1 text-slate-600 truncate">
-            <svg class="w-3.5 h-3.5 text-slate-400 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17.657 16.657L13.414 20.9a1.998 1.998 0 01-2.827 0l-4.244-4.243a8 8 0 1111.314 0z"/></svg>
-            <span class="truncate">${store.address}, ${store.city}</span>
-          </a>
-          <span class="text-slate-300 hidden sm:inline">•</span>
-          <a href="tel:${store.phone}" class="text-orange-600 font-bold hover:underline flex items-center space-x-1 shrink-0">
-            <svg class="w-3.5 h-3.5 text-orange-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 5a2 2 0 012-2h3.28a1 1 0 01.948.684l1.498 4.493a1 1 0 01-.502 1.21l-2.257 1.13a11.042 11.042 0 005.516 5.516l1.13-2.257a1 1 0 011.21-.502l4.493 1.498a1 1 0 01.684.949V19a2 2 0 01-2 2h-1C9.716 21 3 14.284 3 6V5z"/></svg>
-            <span>${store.phone}</span>
-          </a>
-        </div>
-      </div>
-
-      <!-- Categories Pills Navigation -->
-      <div class="max-w-5xl mx-auto px-4 overflow-x-auto hide-scrollbar flex space-x-2 py-2 border-t border-slate-100">
-        ${categories.map(c => `
-          <button data-cat-id="${c.id}" class="cat-pill-btn whitespace-nowrap px-3.5 py-1.5 sm:px-4 sm:py-2 rounded-xl text-xs font-bold transition-all ${c.id === activeCategory ? 'bg-orange-600 text-white shadow-md shadow-orange-600/20' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}">
-            ${c.name}
-          </button>
-        `).join('')}
-      </div>
-    </header>
-
-    <!-- Menu Items List -->
-    <main class="max-w-5xl mx-auto px-4 py-6 flex-1 w-full space-y-8 pb-28">
-      ${categories.map(c => {
-        const catItems = items.filter(i => i.category_id === c.id);
-        if (catItems.length === 0) return '';
-        return `
-          <section id="category-section-${c.id}" class="space-y-4">
-            <h2 class="text-lg font-black text-slate-900 tracking-tight flex items-center space-x-2">
-              <span>${c.name}</span>
-              <span class="text-xs font-semibold text-slate-400">(${catItems.length})</span>
-            </h2>
-
-            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-              ${catItems.map(item => {
-                const minPrice = item.sizes && item.sizes.length > 0
-                  ? Math.min(...item.sizes.map(s => Number(s.price)))
-                  : Number(item.price);
-                const hasOptions = (item.sizes && item.sizes.length > 0) || (item.base_sauces && item.base_sauces.length > 0) || (item.extras && item.extras.length > 0);
-
-                return `
-                  <div class="bg-white rounded-2xl border border-slate-100 p-4 shadow-sm hover:shadow-md transition-all flex flex-col justify-between group">
-                    <div>
-                      <div class="flex justify-between items-start gap-2">
-                        <h3 class="font-bold text-slate-900 text-base group-hover:text-orange-600 transition-colors">${item.name}</h3>
-                        <span class="font-extrabold text-slate-900 text-sm whitespace-nowrap bg-orange-50 text-orange-700 px-2.5 py-1 rounded-lg">
-                          ${hasOptions ? 'Dès ' : ''}${minPrice.toFixed(2)} €
-                        </span>
-                      </div>
-                      ${item.description ? `<p class="text-xs text-slate-500 mt-2 line-clamp-2 leading-relaxed">${item.description}</p>` : ''}
-                    </div>
-
-                    <div class="mt-4 pt-3 border-t border-slate-50 flex items-center justify-between">
-                      <span class="text-[11px] text-slate-400 font-medium">
-                        ${item.sizes && item.sizes.length > 0 ? `${item.sizes.length} formats` : 'Format unique'}
-                      </span>
-                      <button data-item-id="${item.id}" class="add-item-btn bg-slate-900 hover:bg-orange-600 text-white font-bold text-xs px-3.5 py-2 rounded-xl transition-all shadow-sm flex items-center space-x-1 active:scale-95">
-                        <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"/></svg>
-                        <span>Choisir</span>
-                      </button>
-                    </div>
-                  </div>
-                `;
-              }).join('')}
-            </div>
-          </section>
-        `;
-      }).join('')}
-    </main>
-  `;
-
-  // Bind category pills
-  container.querySelectorAll('.cat-pill-btn').forEach(btn => {
-    btn.addEventListener('click', () => {
-      const catId = btn.getAttribute('data-cat-id');
-      activeCategory = catId;
-      container.querySelectorAll('.cat-pill-btn').forEach(b => {
-        b.className = `cat-pill-btn whitespace-nowrap px-4 py-2 rounded-xl text-xs font-bold transition-all ${b.getAttribute('data-cat-id') === catId ? 'bg-orange-600 text-white shadow-md shadow-orange-600/20' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}`;
-      });
-      const section = document.getElementById(`category-section-${catId}`);
-      if (section) {
-        section.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      }
-    });
+  function draw(preferred){
+  document.documentElement.lang = currentLang;
+  container.innerHTML = renderStorefront(store, categories, items, currentLang, escapeHtml);
+  bindStorefrontCategories(container,preferred);
+  container.querySelector('#storefront-cart').addEventListener('click', () => {
+    if (activeOrder) {
+      renderOrderTrackingModal();
+      return;
+    }
+    isCartOpen = true;
+    renderCartDrawer();
   });
 
   // Bind add item buttons
@@ -771,10 +862,33 @@ export function renderMenuView(container, store, categories, items) {
         if (newLang && newLang !== currentLang) {
           currentLang = newLang;
           setLang(newLang);
-          renderMenuView(container, store, categories, items);
+          draw();
         }
       });
     });
 
   renderCartBar();
+  }
+  draw();
+  if(store.demo){
+    supabase.catalog.watch(next=>{
+      const open=container.querySelector('.sf-category-toggle[aria-expanded="true"]')?.closest('.sf-category')?.id;
+      const previous=new Map(items.map(item=>[item.id,JSON.stringify(item)]));
+      const changed=next.items.find(item=>previous.get(item.id)!==JSON.stringify(item));
+      const newCategory=next.categories.find(c=>!categories.some(old=>old.id===c.id&&old.name===c.name));
+      const focus=changed?.category_id||newCategory?.id;
+      const updated=supabase.updateCart(cart,items,next.items);
+      const cartChanged=JSON.stringify(updated)!==JSON.stringify(cart);
+      if(customizerItem&&previous.get(customizerItem.id)!==JSON.stringify(next.items.find(i=>i.id===customizerItem.id)))closeCustomizer();
+      categories=next.categories; items=next.items; cart=updated;
+      draw(focus?'category-section-'+focus:open);
+      if(isCartOpen&&cartChanged){
+        const pickup=document.getElementById('cust-time-select')?.value;
+        renderCartDrawer();
+        const select=document.getElementById('cust-time-select');
+        if(select&&pickup)select.value=pickup;
+      }
+      supabase.pair.notice(cartChanged?'Panier actualisé · Vérifiez le total':'Carte actualisée',cartChanged?'Cart updated · Check your total':'Menu updated');
+    });
+  }
 }

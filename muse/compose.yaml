@@ -1,0 +1,22 @@
+name: allonssy-muse
+services:
+  connector:
+    build: .
+    env_file: .env
+    logging:
+      driver: json-file
+      options:
+        max-size: "1m"
+        max-file: "2"
+    restart: unless-stopped
+    ports: ["127.0.0.1:18749:8080"]
+    networks: [database]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 96m
+    pids_limit: 40
+networks:
+  database:
+    external: true
+    name: supabase_default

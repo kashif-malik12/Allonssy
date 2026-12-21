@@ -5,6 +5,7 @@ Alerts kashif@tradsiter.com via Resend SMTP whenever a new post/need/market item
 """
 from __future__ import annotations
 
+import html
 import json
 import os
 import smtplib
@@ -36,6 +37,16 @@ POST_TYPE_LABELS = {
     "lost_found": "Objet perdu / trouvé",
     "food_ad": "Annonce restaurant / food",
 }
+
+def clean_utf8(text: str | None) -> str:
+    if not text:
+        return ""
+    try:
+        if "Ã" in text or "Â" in text:
+            text = text.encode("latin1").decode("utf-8")
+    except Exception:
+        pass
+    return text.strip()
 
 def read_env(path: Path) -> dict[str, str]:
     values: dict[str, str] = {}
@@ -122,18 +133,33 @@ def send_alert_email(post: dict) -> None:
 
     ptype = post.get("post_type") or "post"
     ptype_label = POST_TYPE_LABELS.get(ptype, ptype)
-    city = post.get("location_name") or post.get("author_city") or "Grand Paris Sud"
-    title = post.get("market_title") or (post.get("content", "")[:50] + "...")
-    author_name = post.get("author_name") or "Utilisateur anonyme"
-    author_email = post.get("author_email") or "Non renseigné"
-    author_phone = post.get("author_phone") or "Non renseigné"
+    city = clean_utf8(post.get("location_name") or post.get("author_city") or "Grand Paris Sud")
+    
+    content = clean_utf8(post.get("content", "")).strip()
+    raw_title = clean_utf8(post.get("market_title") or "").strip()
+    if raw_title:
+        title = raw_title
+    else:
+        lines = [line.strip() for line in content.splitlines() if line.strip()]
+        if lines:
+            first = lines[0]
+            if len(first) > 95:
+                title = first[:90].rsplit(" ", 1)[0] + "..."
+            else:
+                title = first
+        else:
+            title = ptype_label
+
+    author_name = clean_utf8(post.get("author_name") or "Utilisateur anonyme")
+    author_email = clean_utf8(post.get("author_email") or "Non renseigné")
+    author_phone = clean_utf8(post.get("author_phone") or "Non renseigné")
     price = post.get("market_price")
     price_str = f"{price} €" if price is not None else "Non spécifié"
     post_id = post.get("id")
     
     # Generate clean, descriptive French slug URL
     clean_title = unicodedata.normalize('NFKD', title).encode('ascii', 'ignore').decode('utf-8').lower()
-    clean_title = re.sub(r'[^a-z0-9]+', '-', clean_title).strip('-')[:45]
+    clean_title = re.sub(r'[^a-z0-9]+', '-', clean_title).strip('-')[:45] or "post"
 
     if ptype == 'market':
         post_url = f"{APP_URL}/bonplan/{clean_title}--{post_id}"
@@ -159,7 +185,7 @@ TÉLÉPHONE   : {author_phone}
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
 DESCRIPTION :
-{post.get('content', '')}
+{content}
 
 👉 LIEN DIRECT POUR RÉPONDRE OU INTERAGIR :
 {post_url}
@@ -172,26 +198,44 @@ Allonssy Real-Time Engine
 <html>
 <head><meta charset="utf-8"></head>
 <body style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; background-color: #F5F1E8; padding: 20px; color: #12211D;">
-  <div style="max-width: 580px; margin: 0 auto; background: #ffffff; border-radius: 16px; overflow: hidden; box-shadow: 0 4px 12px rgba(0,0,0,0.08);">
+  <div style="max-width: 600px; margin: 0 auto; background: #ffffff; border-radius: 16px; overflow: hidden; box-shadow: 0 4px 12px rgba(0,0,0,0.08);">
     <div style="background: #0F766E; padding: 20px 24px; color: #ffffff;">
       <h2 style="margin: 0; font-size: 20px;">🔔 Nouveau contenu sur Allonssy !</h2>
-      <p style="margin: 4px 0 0; opacity: 0.9; font-size: 14px;">{ptype_label} • {city}</p>
+      <p style="margin: 4px 0 0; opacity: 0.9; font-size: 14px;">{ptype_label} • {html.escape(city)}</p>
     </div>
     
     <div style="padding: 24px;">
-      <h3 style="margin: 0 0 12px; color: #0F766E; font-size: 18px;">{title}</h3>
+      <h3 style="margin: 0 0 14px; color: #0F766E; font-size: 18px; line-height: 1.4; word-break: break-word;">{html.escape(title)}</h3>
       
-      <p style="background: #F8F9FA; padding: 14px; border-radius: 10px; font-size: 15px; line-height: 1.5; margin: 0 0 16px; white-space: pre-wrap;">{post.get('content', '')}</p>
+      <div style="background: #F8F9FA; border: 1px solid #E5E7EB; padding: 16px; border-radius: 12px; font-size: 14.5px; line-height: 1.6; margin: 0 0 20px; white-space: pre-wrap; color: #1F2937; word-break: break-word;">{html.escape(content)}</div>
       
-      <table style="width: 100%; border-collapse: collapse; margin-bottom: 24px; font-size: 14px;">
-        <tr><td style="padding: 6px 0; color: #666;">Prix / Tarif :</td><td style="padding: 6px 0; font-weight: bold;">{price_str}</td></tr>
-        <tr><td style="padding: 6px 0; color: #666;">Auteur :</td><td style="padding: 6px 0; font-weight: bold;">{author_name}</td></tr>
-        <tr><td style="padding: 6px 0; color: #666;">Email :</td><td style="padding: 6px 0;">{author_email}</td></tr>
-        <tr><td style="padding: 6px 0; color: #666;">Téléphone :</td><td style="padding: 6px 0;">{author_phone}</td></tr>
-      </table>
+      <div style="background: #F0FDFA; border: 1px solid #CCFBF1; border-radius: 12px; padding: 14px 18px; margin-bottom: 24px;">
+        <table style="width: 100%; border-collapse: collapse; font-size: 13.5px; table-layout: fixed;">
+          <tr>
+            <td style="padding: 6px 0; width: 125px; color: #0F766E; font-weight: 700;">Prix / Tarif :</td>
+            <td style="padding: 6px 0; font-weight: 700; color: #111827; word-break: break-word;">{html.escape(price_str)}</td>
+          </tr>
+          <tr>
+            <td style="padding: 6px 0; width: 125px; color: #0F766E; font-weight: 700;">Auteur :</td>
+            <td style="padding: 6px 0; font-weight: 600; color: #111827; word-break: break-word;">{html.escape(author_name)}</td>
+          </tr>
+          <tr>
+            <td style="padding: 6px 0; width: 125px; color: #0F766E; font-weight: 700;">Email :</td>
+            <td style="padding: 6px 0; color: #374151; word-break: break-word;">{html.escape(author_email)}</td>
+          </tr>
+          <tr>
+            <td style="padding: 6px 0; width: 125px; color: #0F766E; font-weight: 700;">Téléphone :</td>
+            <td style="padding: 6px 0; color: #374151; word-break: break-word;">{html.escape(author_phone)}</td>
+          </tr>
+          <tr>
+            <td style="padding: 6px 0; width: 125px; color: #0F766E; font-weight: 700;">Lieu :</td>
+            <td style="padding: 6px 0; color: #374151; word-break: break-word;">{html.escape(city)}</td>
+          </tr>
+        </table>
+      </div>
 
       <div style="text-align: center;">
-        <a href="{post_url}" style="display: inline-block; background: #0F766E; color: #ffffff; text-decoration: none; padding: 12px 28px; border-radius: 12px; font-weight: bold; font-size: 15px;">👉 Voir le post & Répondre</a>
+        <a href="{post_url}" style="display: inline-block; background: #0F766E; color: #ffffff; text-decoration: none; padding: 12px 28px; border-radius: 12px; font-weight: bold; font-size: 15px; box-shadow: 0 2px 6px rgba(15,118,110,0.3);">👉 Voir le post &amp; Répondre</a>
       </div>
     </div>
     

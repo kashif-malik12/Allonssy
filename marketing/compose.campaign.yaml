@@ -1,0 +1,17 @@
+name: allonssy-campaign
+services:
+  switch:
+    image: php:8.2-apache
+    user: "1000:1000"
+    restart: unless-stopped
+    read_only: true
+    tmpfs: ["/tmp:size=4m,noexec,nosuid"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 48m
+    ports:
+      - "127.0.0.1:18747:8000"
+    volumes:
+      - ./campaign.php:/campaign.php:ro
+      - ./.campaign:/state
+    command: ["php", "-d", "display_errors=0", "-d", "post_max_size=1K", "-S", "0.0.0.0:8000", "/campaign.php"]

@@ -2,6 +2,12 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import 'admin_overview.dart';
+import 'admin_directory.dart';
+import 'restaurant_console.dart';
+import 'professional_console.dart';
+import 'marketplace_console.dart';
+
 class AdminLiveScreen extends StatefulWidget {
   const AdminLiveScreen({super.key});
 
@@ -29,10 +35,12 @@ class _AdminLiveScreenState extends State<AdminLiveScreen>
 
   String _statusFilter = 'pending'; // pending | reviewed | dismissed
 
-  bool _loadingStats = true;
+  int _revision = 0;
+  bool _moderationStarted = false;
+  String _group = 'All';
+  bool get _fr => Localizations.localeOf(context).languageCode=='fr';
   bool _sendingPush = false;
   final Set<String> _busyUserIds = <String>{};
-  final Set<String> _busyPostIds = <String>{};
 
   List<Map<String, dynamic>> _postReports = [];
   List<Map<String, dynamic>> _userReports = [];
@@ -40,27 +48,10 @@ class _AdminLiveScreenState extends State<AdminLiveScreen>
   int _reportsOffset = 0;
   bool _reportsHasMore = true;
   bool _loadingMoreReports = false;
-  Map<String, int> _stats = const {};
+
   
-  List<Map<String, dynamic>> _marketplacePosts = [];
-  int _marketOffset = 0;
-  bool _marketHasMore = true;
-  bool _marketLoadingMore = false;
-
-  List<Map<String, dynamic>> _gigPosts = [];
-  int _gigOffset = 0;
-  bool _gigHasMore = true;
-  bool _gigLoadingMore = false;
-
-  List<Map<String, dynamic>> _foodPosts = [];
-  int _foodOffset = 0;
-  bool _foodHasMore = true;
-  bool _foodLoadingMore = false;
-
   List<Map<String, dynamic>> _allUsers = [];
-  int _usersOffset = 0;
-  bool _usersHasMore = true;
-  bool _usersLoadingMore = false;
+
   Map<String, Map<String, dynamic>> _userAuthStatus = const {};
 
   List<Map<String, dynamic>> _bannedEmails = [];
@@ -77,12 +68,13 @@ class _AdminLiveScreenState extends State<AdminLiveScreen>
   @override
   void initState() {
     super.initState();
-    _tab = TabController(length: 8, vsync: this);
+    _tab = TabController(length: 11, vsync: this)..addListener(_onTabChanged);
     _init();
   }
 
   @override
   void dispose() {
+    _tab.removeListener(_onTabChanged);
     _tab.dispose();
     _email.dispose();
     _password.dispose();
@@ -97,27 +89,31 @@ class _AdminLiveScreenState extends State<AdminLiveScreen>
 
   Future<void> _init() async {
     await _checkAdmin();
-    if (_isAdmin) {
-      await _refreshAll();
+    if (_isAdmin && mounted) _onTabChanged();
+  }
+
+  void _onTabChanged() {
+    if ((_tab.index == 4 || _tab.index >= 8) && _isAdmin && !_moderationStarted) {
+      _moderationStarted = true;
+      _refreshAll();
     }
   }
 
   Future<void> _refreshAll() async {
-    setState(() => _loadingStats = true);
+    setState(() => _revision++);
     try {
       await Future.wait([
-        _loadStats(),
+
         _loadPostReports(),
         _loadUserReports(),
         _loadBusinessClaims(),
-        _loadCategorizedPosts(),
         _loadUserModerationCounts(),
         _loadBannedEmails(),
       ]);
       await _loadAllUsers();
       await _loadUserAuthStatuses();
     } finally {
-      if (mounted) setState(() => _loadingStats = false);
+      if (mounted) setState(() {});
     }
   }
 
@@ -144,6 +140,8 @@ class _AdminLiveScreenState extends State<AdminLiveScreen>
     if (!mounted) return;
     setState(() {
       _isAdmin = false;
+      _moderationStarted = false;
+      _tab.index = 0;
       _checkingAdmin = false;
     });
   }
@@ -234,7 +232,7 @@ class _AdminLiveScreenState extends State<AdminLiveScreen>
       });
       _snack('Claim marked as $status');
       await _loadBusinessClaims();
-      await _loadStats();
+
       if (mounted) setState(() {});
     } catch (e) {
       _snack('Failed to update claim: $e');
@@ -266,140 +264,26 @@ class _AdminLiveScreenState extends State<AdminLiveScreen>
     }
   }
 
-  static const int _kPostsPageSize = 50;
   static const int _kUsersPageSize = 100;
 
-  Future<void> _loadCategorizedPosts() async {
-    _marketOffset = 0; _marketHasMore = true;
-    _gigOffset = 0; _gigHasMore = true;
-    _foodOffset = 0; _foodHasMore = true;
-    try {
-      final results = await Future.wait([
-        _db.from('posts').select('*, profiles(full_name, business_name, avatar_url)').eq('post_type', 'market').order('created_at', ascending: false).range(0, _kPostsPageSize - 1),
-        _db.from('posts').select('*, profiles(full_name, business_name, avatar_url)').inFilter('post_type', ['service_offer', 'service_request']).order('created_at', ascending: false).range(0, _kPostsPageSize - 1),
-        _db.from('posts').select('*, profiles(full_name, business_name, avatar_url)').inFilter('post_type', ['food_ad', 'food']).order('created_at', ascending: false).range(0, _kPostsPageSize - 1),
-      ]);
-
-      final m = (results[0] as List).cast<Map<String, dynamic>>();
-      final g = (results[1] as List).cast<Map<String, dynamic>>();
-      final f = (results[2] as List).cast<Map<String, dynamic>>();
-      _marketplacePosts = m; _marketHasMore = m.length == _kPostsPageSize;
-      _gigPosts = g; _gigHasMore = g.length == _kPostsPageSize;
-      _foodPosts = f; _foodHasMore = f.length == _kPostsPageSize;
-    } catch (e) {
-      debugPrint('Categorized posts error: $e');
-    }
-  }
-
-  Future<void> _loadMoreCategoryPosts(String category) async {
-    final isLoading = category == 'market' ? _marketLoadingMore
-        : category == 'gig' ? _gigLoadingMore : _foodLoadingMore;
-    final hasMore = category == 'market' ? _marketHasMore
-        : category == 'gig' ? _gigHasMore : _foodHasMore;
-    if (isLoading || !hasMore) return;
-
-    if (mounted) {
-      setState(() {
-        if (category == 'market') {
-          _marketLoadingMore = true;
-        } else if (category == 'gig') {
-          _gigLoadingMore = true;
-        } else {
-          _foodLoadingMore = true;
-        }
-      });
-    }
-
-    try {
-      final currentOffset = category == 'market' ? _marketOffset
-          : category == 'gig' ? _gigOffset : _foodOffset;
-      final from = currentOffset + _kPostsPageSize;
-      final to = from + _kPostsPageSize - 1;
-
-      final List<Map<String, dynamic>> rows;
-      if (category == 'market') {
-        rows = ((await _db.from('posts').select('*, profiles(full_name, business_name, avatar_url)').eq('post_type', 'market').order('created_at', ascending: false).range(from, to)) as List).cast();
-      } else if (category == 'gig') {
-        rows = ((await _db.from('posts').select('*, profiles(full_name, business_name, avatar_url)').inFilter('post_type', ['service_offer', 'service_request']).order('created_at', ascending: false).range(from, to)) as List).cast();
-      } else {
-        rows = ((await _db.from('posts').select('*, profiles(full_name, business_name, avatar_url)').inFilter('post_type', ['food_ad', 'food']).order('created_at', ascending: false).range(from, to)) as List).cast();
-      }
-
-      if (mounted) {
-        setState(() {
-          if (category == 'market') {
-            _marketplacePosts = [..._marketplacePosts, ...rows];
-            _marketOffset = from;
-            _marketHasMore = rows.length == _kPostsPageSize;
-            _marketLoadingMore = false;
-          } else if (category == 'gig') {
-            _gigPosts = [..._gigPosts, ...rows];
-            _gigOffset = from;
-            _gigHasMore = rows.length == _kPostsPageSize;
-            _gigLoadingMore = false;
-          } else {
-            _foodPosts = [..._foodPosts, ...rows];
-            _foodOffset = from;
-            _foodHasMore = rows.length == _kPostsPageSize;
-            _foodLoadingMore = false;
-          }
-        });
-      }
-    } catch (e) {
-      debugPrint('Load more $category posts error: $e');
-      if (mounted) {
-        setState(() {
-          if (category == 'market') {
-            _marketLoadingMore = false;
-          } else if (category == 'gig') {
-            _gigLoadingMore = false;
-          } else {
-            _foodLoadingMore = false;
-          }
-        });
-      }
-    }
-  }
-
   Future<void> _loadAllUsers() async {
-    _usersOffset = 0; _usersHasMore = true;
     try {
-      final rows = await _db
-          .from('profiles')
-          .select('id, full_name, business_name, job_title, profile_type, account_type, org_kind, is_disabled, avatar_url')
-          .order('created_at', ascending: false)
-          .range(0, _kUsersPageSize - 1);
-      _allUsers = (rows as List).cast<Map<String, dynamic>>();
-      _usersHasMore = _allUsers.length == _kUsersPageSize;
-      _selectedPushUserId ??=
-          _allUsers.isNotEmpty ? (_allUsers.first['id'] ?? '').toString() : null;
-    } catch (e) {
-      debugPrint('Load users error: $e');
-    }
-  }
-
-  Future<void> _loadMoreUsers() async {
-    if (_usersLoadingMore || !_usersHasMore) return;
-    if (mounted) setState(() => _usersLoadingMore = true);
-    try {
-      final from = _usersOffset + _kUsersPageSize;
-      final to = from + _kUsersPageSize - 1;
-      final rows = ((await _db
-          .from('profiles')
-          .select('id, full_name, business_name, job_title, profile_type, account_type, org_kind, is_disabled, avatar_url')
-          .order('created_at', ascending: false)
-          .range(from, to)) as List).cast<Map<String, dynamic>>();
-      if (mounted) {
-        setState(() {
-          _allUsers = [..._allUsers, ...rows];
-          _usersOffset = from;
-          _usersHasMore = rows.length == _kUsersPageSize;
-          _usersLoadingMore = false;
-        });
+      final users=<Map<String,dynamic>>[];
+      while(mounted){
+        final rows=await _db.from('profiles')
+          .select('id, full_name, business_name, job_title, profile_type, account_type, org_kind, is_disabled, avatar_url, is_unclaimed, is_official_bot, is_admin, city, created_at, last_seen_at')
+          .order('created_at',ascending:false).order('id')
+          .range(users.length,users.length+_kUsersPageSize-1);
+        users.addAll(rows);
+        if(rows.length<_kUsersPageSize) break;
       }
-    } catch (e) {
-      debugPrint('Load more users error: $e');
-      if (mounted) setState(() => _usersLoadingMore = false);
+      if(!mounted)return;
+      setState((){
+        _allUsers=users;
+        _selectedPushUserId ??= users.isNotEmpty ? users.first['id'].toString() : null;
+      });
+    } catch (_) {
+      if(mounted) _snack('Could not refresh profiles');
     }
   }
 
@@ -617,7 +501,7 @@ class _AdminLiveScreenState extends State<AdminLiveScreen>
                               child: Text('Type at least 2 characters to search.'),
                             )
                           : users.isEmpty
-                          ? const Center(child: Text('No users found.'))
+                          ? Center(child: Text(_fr ? 'Aucun profil trouvé.' : 'No users found.'))
                           : ListView.separated(
                               shrinkWrap: true,
                               itemCount: users.length,
@@ -1038,17 +922,20 @@ class _AdminLiveScreenState extends State<AdminLiveScreen>
   }
 
   Widget _buildActiveTab() {
-    switch (_tab.index) {
+    if (_tab.index == 1) return RestaurantConsole(admin: true, revision: _revision);
+    if (_tab.index == 2) return ProfessionalConsole(admin: true, revision: _revision);
+    if (_tab.index == 0) return AdminDirectory(view: 'registrations', revision: _revision);
+    switch (_tab.index - 3) {
       case 0:
         return _buildDashboard();
       case 1:
         return _buildUserManagementTable();
       case 2:
-        return _buildPostModerationTab(_marketplacePosts, 'market');
+        return MarketplaceConsole(key: const ValueKey('market'), section: 'market', revision: _revision);
       case 3:
-        return _buildPostModerationTab(_gigPosts, 'gig');
+        return MarketplaceConsole(key: const ValueKey('gig'), section: 'gig', revision: _revision);
       case 4:
-        return _buildPostModerationTab(_foodPosts, 'food');
+        return MarketplaceConsole(key: const ValueKey('food'), section: 'food', revision: _revision);
       case 5:
         return _buildPushTab();
       case 6:
@@ -1141,66 +1028,15 @@ class _AdminLiveScreenState extends State<AdminLiveScreen>
     }
   }
 
-  Future<void> _loadStats() async {
-    try {
-      final now = DateTime.now();
-      final todayStart = DateTime(now.year, now.month, now.day).toIso8601String();
-      final activeSince = now.subtract(const Duration(minutes: 5)).toIso8601String();
-
-      final results = await Future.wait<dynamic>([
-        _db.from('profiles').select('id, profile_type, account_type, is_restaurant, org_kind'),
-        _db.from('profiles').select('id').gte('last_seen_at', activeSince),
-        _db.from('posts').select('id, post_type, visibility'),
-        _db.from('posts').select('id').gte('created_at', todayStart),
-        _db.from('post_reports').select('id').eq('status', 'pending'),
-        _db.from('user_reports').select('id').eq('status', 'pending'),
-      ]);
-
-      final profiles = (results[0] as List).cast<Map<String, dynamic>>();
-      final posts = (results[1] as List).cast<Map<String, dynamic>>();
-      
-      _stats = {
-        'profiles': profiles.length,
-        'active_now': (results[1] as List).length,
-        'posts': posts.length,
-        'today_posts': (results[3] as List).length,
-        'pending_post_reports': (results[4] as List).length,
-        'pending_user_reports': (results[5] as List).length,
-      };
-    } catch (e) {
-      // Handle or ignore error as before
-    }
-  }
-
   void _setFilter(String value) {
     setState(() {
       _statusFilter = value;
       _reportsOffset = 0;
       _reportsHasMore = true;
     });
-    _loadPostReports();
-    _loadUserReports();
-  }
-
-  Future<void> _softDeletePost(String postId) async {
-    final ok = await _confirm(
-      title: 'Remove post?',
-      message: 'This will hide the post from all users.',
-      confirmText: 'Remove',
-      danger: true,
-    );
-    if (!ok) return;
-
-    setState(() => _busyPostIds.add(postId));
-    try {
-      await _db.rpc('admin_soft_delete_post', params: {'p_post_id': postId});
-      await _refreshAll();
-      _snack('Post removed');
-    } catch (e) {
-      _snack('Failed: $e');
-    } finally {
-      if (mounted) setState(() => _busyPostIds.remove(postId));
-    }
+    Future.wait([_loadPostReports(),_loadUserReports(),_loadBusinessClaims()]).then((_) {
+      if(mounted) setState(() {});
+    });
   }
 
   Widget _buildPushAudienceComposer() {
@@ -1287,10 +1123,7 @@ class _AdminLiveScreenState extends State<AdminLiveScreen>
             final reporterId = (row['reporter_id'] ?? '').toString();
             return reportedUserId == userId || reporterId == userId;
           });
-          _stats = {
-            ..._stats,
-            'profiles': ((_stats['profiles'] ?? 1) - 1).clamp(0, 1 << 30),
-          };
+
         });
       }
       _snack('User deleted permanently');
@@ -1663,19 +1496,24 @@ class _AdminLiveScreenState extends State<AdminLiveScreen>
     return Scaffold(
       backgroundColor: const Color(0xFFF8F9FA),
       appBar: AppBar(
-        title: const Text('Moderation Dashboard', style: TextStyle(fontWeight: FontWeight.w900)),
+        title: const Text('Allonssy Admin', style: TextStyle(fontWeight: FontWeight.w900)),
         actions: [
           IconButton(onPressed: () => context.go('/feed'), icon: const Icon(Icons.home_outlined), tooltip: 'Feed'),
-          IconButton(onPressed: _refreshAll, icon: const Icon(Icons.refresh), tooltip: 'Refresh'),
+          IconButton(onPressed: () { if (_tab.index < 4 || (_tab.index >= 5 && _tab.index <= 7)) { setState(() => _revision++); } else { _refreshAll(); } }, icon: const Icon(Icons.refresh), tooltip: _fr?'Actualiser':'Refresh'),
           IconButton(onPressed: _logoutAdmin, icon: const Icon(Icons.logout), tooltip: 'Logout'),
         ],
         bottom: TabBar(
           controller: _tab,
           isScrollable: true,
           tabAlignment: TabAlignment.start,
-          tabs: const [
+          tabs: _fr ? const [
+            Tab(text:'Utilisateurs réels'),Tab(text:'Restaurants'),Tab(text:'Professionnels'),
+            Tab(text:'Vue d’ensemble'),Tab(text:'Tous les profils'),Tab(text:'Marché'),Tab(text:'Services'),
+            Tab(text:'Restauration'),Tab(text:'Notifications'),Tab(text:'Signalements'),Tab(text:'Bannis')
+          ] : const [
+            Tab(text: 'Real users'), Tab(text: 'Restaurants'), Tab(text: 'Professionals'),
             Tab(text: 'Dashboard'),
-            Tab(text: 'Users'),
+            Tab(text: 'All profiles'),
             Tab(text: 'Marketplace'),
             Tab(text: 'Gigs'),
             Tab(text: 'Food Ads'),
@@ -1692,110 +1530,11 @@ class _AdminLiveScreenState extends State<AdminLiveScreen>
     );
   }
 
-  Widget _buildDashboard() {
-    if (_loadingStats) return const Center(child: CircularProgressIndicator());
-    return RefreshIndicator(
-      onRefresh: _refreshAll,
-      child: ListView(
-        padding: const EdgeInsets.all(20),
-        children: [
-          GridView.count(
-            shrinkWrap: true,
-            physics: const NeverScrollableScrollPhysics(),
-            crossAxisCount: MediaQuery.of(context).size.width > 900 ? 4 : 2,
-            childAspectRatio: 1.5,
-            crossAxisSpacing: 16,
-            mainAxisSpacing: 16,
-            children: [
-              _ModernStatCard(title: 'Active Profiles', value: _stats['profiles']?.toString() ?? '0', icon: Icons.people, color: Colors.indigo),
-              _ModernStatCard(title: 'Active Now', value: _stats['active_now']?.toString() ?? '0', icon: Icons.online_prediction, color: Colors.teal),
-              _ModernStatCard(title: 'New Today', value: _stats['today_posts']?.toString() ?? '0', icon: Icons.bolt, color: Colors.amber),
-              _ModernStatCard(title: 'Post Reports', value: _stats['pending_post_reports']?.toString() ?? '0', icon: Icons.flag, color: Colors.red, isAlert: (_stats['pending_post_reports'] ?? 0) > 0),
-              _ModernStatCard(title: 'User Reports', value: _stats['pending_user_reports']?.toString() ?? '0', icon: Icons.person_off, color: Colors.redAccent, isAlert: (_stats['pending_user_reports'] ?? 0) > 0),
-            ],
-          ),
-          const SizedBox(height: 24),
-          const Text('Quick Actions', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
-          const SizedBox(height: 12),
-          Wrap(
-            spacing: 12,
-            runSpacing: 12,
-              children: [
-                _QuickNavCard(title: 'Manage Users', icon: Icons.people_alt_outlined, color: Colors.purple, onTap: () => _tab.animateTo(1)),
-                  _QuickNavCard(title: 'Marketplace', icon: Icons.storefront, color: Colors.blue, onTap: () => _tab.animateTo(2)),
-                  _QuickNavCard(title: 'Service Gigs', icon: Icons.work_outline, color: Colors.orange, onTap: () => _tab.animateTo(3)),
-                  _QuickNavCard(title: 'Food Ads', icon: Icons.restaurant, color: Colors.green, onTap: () => _tab.animateTo(4)),
-                  _QuickNavCard(title: 'Send Push', icon: Icons.notifications_active_outlined, color: Colors.redAccent, onTap: () => _tab.animateTo(5)),
-                  _QuickNavCard(title: 'Reports', icon: Icons.flag_outlined, color: Colors.red, onTap: () => _tab.animateTo(6)),
-                  _QuickNavCard(title: 'Banned Emails', icon: Icons.block_outlined, color: Colors.brown, onTap: () => _tab.animateTo(7)),
-                ],
-              ),
-          ],
-        ),
-      );
-  }
-
-  Widget _buildPostModerationTab(List<Map<String, dynamic>> posts, String category) {
-    final hasMore = category == 'market' ? _marketHasMore
-        : category == 'gig' ? _gigHasMore : _foodHasMore;
-    final loadingMore = category == 'market' ? _marketLoadingMore
-        : category == 'gig' ? _gigLoadingMore : _foodLoadingMore;
-
-    if (posts.isEmpty && !loadingMore) return const Center(child: Text('No posts found.'));
-    return ListView.builder(
-      padding: const EdgeInsets.all(16),
-      itemCount: posts.length + (hasMore || loadingMore ? 1 : 0),
-      itemBuilder: (context, i) {
-        if (i == posts.length) {
-          return Padding(
-            padding: const EdgeInsets.symmetric(vertical: 16),
-            child: Center(
-              child: loadingMore
-                  ? const CircularProgressIndicator()
-                  : TextButton.icon(
-                      onPressed: () => _loadMoreCategoryPosts(category),
-                      icon: const Icon(Icons.expand_more),
-                      label: const Text('Load more'),
-                    ),
-            ),
-          );
-        }
-        final p = posts[i];
-        final profile = p['profiles'] as Map<String, dynamic>?;
-        final authorName = profile?['full_name'] ?? profile?['business_name'] ?? 'Unknown';
-        final title = (p['market_title'] ?? p['content'] ?? '').toString();
-        final postId = p['id'].toString();
-        final isBusy = _busyPostIds.contains(postId);
-
-        return Card(
-          margin: const EdgeInsets.only(bottom: 12),
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                if (p['image_url'] != null)
-                  ClipRRect(borderRadius: BorderRadius.circular(8), child: Image.network(p['image_url'], width: 70, height: 70, fit: BoxFit.cover)),
-                const SizedBox(width: 16),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(title, style: const TextStyle(fontWeight: FontWeight.bold), maxLines: 1, overflow: TextOverflow.ellipsis),
-                      Text('By $authorName • ${p['created_at']}', style: const TextStyle(fontSize: 11, color: Colors.grey)),
-                      const SizedBox(height: 4),
-                      Text(p['content'] ?? '', maxLines: 2, overflow: TextOverflow.ellipsis),
-                    ],
-                  ),
-                ),
-                IconButton(onPressed: isBusy ? null : () => _softDeletePost(postId), icon: const Icon(Icons.delete_outline, color: Colors.red)),
-              ],
-            ),
-          ),
-        );
-      },
-    );
-  }
+  Widget _buildDashboard() => AdminOverview(revision:_revision,openTab:(index){
+    if(_moderationStarted && index==6) _setFilter('pending');
+    if(_moderationStarted && index==1) _loadAllUsers().then((_) {if(mounted) _loadUserAuthStatuses();});
+    _tab.animateTo(index + 3);
+  });
 
   Widget _buildUserManagementTable() {
     final query = _userSearchCtrl.text.trim().toLowerCase();
@@ -1806,8 +1545,13 @@ class _AdminLiveScreenState extends State<AdminLiveScreen>
       final rawName =
           (u['full_name'] ?? u['business_name'] ?? '').toString().trim();
       final name = rawName.isNotEmpty ? rawName : (email.isNotEmpty ? email : 'Unnamed');
-      if (query.isEmpty) return true;
-      return name.toLowerCase().contains(query) || email.toLowerCase().contains(query);
+      if(_group=='Unclaimed' && u['is_unclaimed']!=true)return false;
+      if(_group=='Bots' && u['is_official_bot']!=true)return false;
+      if(_group=='Disabled' && u['is_disabled']!=true)return false;
+      if(_group=='Admins' && u['is_admin']!=true)return false;
+      if(_group=='Seen' && u['last_seen_at']==null)return false;
+      if(_group=='Local seeds' && !email.endsWith('@allonssy.local'))return false;
+      return [name,email,u['city'],u['business_name'],u['account_type']].join(' ').toLowerCase().contains(query);
     }).toList();
 
     return Column(
@@ -1820,7 +1564,7 @@ class _AdminLiveScreenState extends State<AdminLiveScreen>
               final searchField = TextField(
                 controller: _userSearchCtrl,
                 decoration: InputDecoration(
-                  hintText: 'Search users...',
+                  hintText: _fr?'Nom, e-mail, ville…':'Name, email, city…',
                   prefixIcon: const Icon(Icons.search),
                   border: OutlineInputBorder(
                     borderRadius: BorderRadius.circular(30),
@@ -1833,7 +1577,7 @@ class _AdminLiveScreenState extends State<AdminLiveScreen>
               final createButton = FilledButton.icon(
                 onPressed: _showCreateUserDialog,
                 icon: const Icon(Icons.person_add_alt_1),
-                label: const Text('Create user'),
+                label: Text(_fr ? 'Créer un compte' : 'Create user'),
               );
 
               if (stacked) {
@@ -1857,9 +1601,16 @@ class _AdminLiveScreenState extends State<AdminLiveScreen>
             },
           ),
         ),
+        Padding(padding:const EdgeInsets.fromLTRB(16,0,16,10),child:Row(children:[
+          Expanded(child:SingleChildScrollView(scrollDirection:Axis.horizontal,child:Row(children:[
+            for(final e in const {'All':'Tous','Unclaimed':'Non revendiqués','Bots':'Robots','Local seeds':'Préchargés','Admins':'Admins','Seen':'Déjà vus','Disabled':'Désactivés'}.entries)
+              Padding(padding:const EdgeInsets.only(right:6),child:ChoiceChip(label:Text(_fr?e.value:e.key),selected:_group==e.key,onSelected:(_)=>setState(()=>_group=e.key)))
+          ]))),
+          Text('  ${visibleUsers.length} / ${_allUsers.length}',style:const TextStyle(fontWeight:FontWeight.bold))
+        ])),
         Expanded(
           child: visibleUsers.isEmpty
-              ? const Center(child: Text('No users found.'))
+              ? Center(child: Text(_fr ? 'Aucun profil trouvé.' : 'No users found.'))
               : SingleChildScrollView(
                   padding: const EdgeInsets.symmetric(horizontal: 16),
                   child: SingleChildScrollView(
@@ -1867,6 +1618,7 @@ class _AdminLiveScreenState extends State<AdminLiveScreen>
                     child: DataTable(
                       columns: const [
                         DataColumn(label: Text('User')),
+                        DataColumn(label: Text('Created')),
                         DataColumn(label: Text('User type')),
                         DataColumn(label: Text('Email')),
                         DataColumn(label: Text('Reports')),
@@ -1940,6 +1692,7 @@ class _AdminLiveScreenState extends State<AdminLiveScreen>
                                 ],
                               ),
                             ),
+                            DataCell(Text((u['created_at']??'—').toString().split('T').first)),
                             DataCell(
                               ConstrainedBox(
                                 constraints: const BoxConstraints(maxWidth: 180),
@@ -2084,19 +1837,6 @@ class _AdminLiveScreenState extends State<AdminLiveScreen>
                   ),
                 ),
         ),
-        if (_usersHasMore || _usersLoadingMore)
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 12),
-            child: Center(
-              child: _usersLoadingMore
-                  ? const CircularProgressIndicator()
-                  : TextButton.icon(
-                      onPressed: _loadMoreUsers,
-                      icon: const Icon(Icons.expand_more),
-                      label: Text('Load more users (showing ${_allUsers.length})'),
-                    ),
-            ),
-          ),
       ],
     );
   }
@@ -2426,58 +2166,6 @@ class _AdminLiveScreenState extends State<AdminLiveScreen>
                 ),
         ),
       ],
-    );
-  }
-}
-
-class _ModernStatCard extends StatelessWidget {
-  final String title, value;
-  final IconData icon;
-  final Color color;
-  final bool isAlert;
-  const _ModernStatCard({required this.title, required this.value, required this.icon, required this.color, this.isAlert = false});
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(16), border: isAlert ? Border.all(color: Colors.red, width: 2) : null, boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.05), blurRadius: 10)]),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Icon(icon, color: color),
-          const Spacer(),
-          Text(value, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
-          Text(title, style: TextStyle(color: Colors.grey.shade600, fontSize: 11)),
-        ],
-      ),
-    );
-  }
-}
-
-class _QuickNavCard extends StatelessWidget {
-  final String title;
-  final IconData icon;
-  final Color color;
-  final VoidCallback onTap;
-  const _QuickNavCard({required this.title, required this.icon, required this.color, required this.onTap});
-
-  @override
-  Widget build(BuildContext context) {
-    return InkWell(
-      onTap: onTap,
-      child: Container(
-        width: 140,
-        padding: const EdgeInsets.all(16),
-        decoration: BoxDecoration(color: color.withValues(alpha: 0.1), borderRadius: BorderRadius.circular(12)),
-        child: Column(
-          children: [
-            Icon(icon, color: color),
-            const SizedBox(height: 8),
-            Text(title, style: TextStyle(color: color, fontWeight: FontWeight.bold, fontSize: 12)),
-          ],
-        ),
-      ),
     );
   }
 }

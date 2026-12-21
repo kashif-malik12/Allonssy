@@ -1,27 +1,175 @@
-import { supabase } from './supabase.js';
+import { tileState, mountTiles, variantTile } from './variant_tiles.js';
+import { byCatalogName, catalogEntriesByName } from './catalog_sort.js';
+
 import { playOrderAlert, playSuccessChime } from './sound.js';
 import { t, getLang, setLang, renderLangSwitch } from './i18n.js';
 
-export function renderPosView(container, store, categories, items) {
+export function renderPosView(container, store, categories, items, supabase, demo=false) {
   let currentLang = getLang();
-  let isUnlocked = sessionStorage.getItem(`allonssy_pos_auth_${store.id}`) === 'true';
-  let activeTab = 'live_orders'; // 'live_orders', 'counter_pos', 'menu_manager', 'analytics'
+  if (demo) container.addEventListener('click', event => {
+
+    if (event.target.closest('#tax-cert-btn,#tech-dossier-btn,#manual-sync-btn')) {
+      event.preventDefault(); event.stopImmediatePropagation();
+      alert('Démo locale · This feature requires a configured restaurant.');
+    }
+  },true);
+  const storefrontUrl = new URL('./', window.location.href);
+  storefrontUrl.search = window.location.search;
+  let isUnlocked = false;
+  sessionStorage.removeItem(`allonssy_pos_auth_${store.id}`);
+  let activeTab = demo?'live_orders':'counter_pos'; // 'counter_pos', 'live_orders', 'menu_manager', 'analytics'
   let orders = [];
   let staffList = [];
-  let currentStaff = JSON.parse(sessionStorage.getItem(`allonssy_current_staff_${store.id}`) || 'null');
+  let currentStaff = demo ? null : JSON.parse(sessionStorage.getItem(`allonssy_current_staff_${store.id}`) || 'null');
   let realtimeChannel = null;
 
   // Counter POS state
   let counterTicket = [];
+  const royalFood = store.slug === 'royalfood';
+  let rollWidth = localStorage.getItem('rf_receipt_mm') === '58' ? 58 : 80;
+  let counterSelectedMethod = null;
+  let isCatSliderOpen = false;
+  let counterCustomerName = '';
+  let counterGridCols = 5;
+  let askCustomerName = localStorage.getItem('rf_ask_customer_name') !== 'false';
   let counterSelectedCat = categories[0]?.id || null;
+  let discountsList = [];
+  let activeTicketDiscount = null; // { id?, name, discount_type: 'percentage' | 'fixed', value: number }
 
   // Menu Manager state
   let managerSelectedCat = 'all';
 
   // Analytics filter state: 'today', 'week', 'month', 'all'
   let analyticsPeriod = 'today';
+  let isSubmittingSale = false;
+  const isTestMode = !!store.is_test_mode;
+
+  function escapeHtml(str) {
+    return String(str ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  // Upload an image file (mini image) to Supabase Storage 'pos-images' bucket
+  async function uploadImageFile(file, folder = 'items') {
+    if (!file) return null;
+    const ext = file.name.split('.').pop() || 'jpg';
+    const cleanExt = ext.toLowerCase().replace(/[^a-z0-9]/g, '') || 'jpg';
+    const filePath = `${store.id}/${folder}/${Date.now()}_${Math.random().toString(36).slice(2, 8)}.${cleanExt}`;
+
+    const { error: uploadError } = await supabase.storage
+      .from('pos-images')
+      .upload(filePath, file, { cacheControl: '3600', upsert: true });
+
+    if (uploadError) {
+      console.error('Storage upload error:', uploadError);
+      throw uploadError;
+    }
+
+    const { data: { publicUrl } } = supabase.storage
+      .from('pos-images')
+      .getPublicUrl(filePath);
+
+    return publicUrl;
+  }
+
+  function calculateStepCost(step, picks) {
+    if (!picks || picks.length === 0) return 0;
+    const freeCount = Math.max(0, Number(step.free_count || 0));
+    let freeUsed = 0;
+    let total = 0;
+    for (const opt of picks) {
+      const optPrice = Math.max(0, Number(opt.price || 0));
+      if (opt.include_free !== false && freeUsed < freeCount) {
+        freeUsed++;
+      } else {
+        const fallback = (opt.include_free !== false && optPrice === 0) ? Math.max(0, Number(step.extra_price || 0)) : 0;
+        total += (optPrice > 0 ? optPrice : fallback);
+      }
+    }
+    return total;
+  }
+
+  function calculateDiscountAmount(subtotal, discount) {
+    if (!discount || subtotal <= 0) return 0;
+    const val = Math.max(0, Number(discount.value || 0));
+    let amount = 0;
+    if (discount.discount_type === 'percentage') {
+      amount = subtotal * (Math.min(100, val) / 100);
+    } else {
+      amount = val;
+    }
+    return Math.min(subtotal, Math.round(amount * 100) / 100);
+  }
+
+  function formatDiscountLabel(discount) {
+    if (!discount) return '';
+    const val = Number(discount.value || 0);
+    const suffix = discount.discount_type === 'percentage' ? `-${val}%` : `-${val.toFixed(2)}€`;
+    return `${discount.name || t('discount_apply', currentLang)} (${suffix})`;
+  }
+
+  function getItemSteps(item) {
+    if (Array.isArray(item.option_groups) && item.option_groups.length > 0) {
+      return item.option_groups;
+    }
+    const steps = [];
+    if (Array.isArray(item.base_sauces) && item.base_sauces.length > 0) {
+      steps.push({
+        id: 'legacy_sauce',
+        title: currentLang === 'en' ? 'Base sauce' : 'Sauce de base',
+        type: 'single',
+        required: false,
+        options: item.base_sauces.map(s => ({ name: s, price: 0 }))
+      });
+    }
+    if (Array.isArray(item.extras) && item.extras.length > 0) {
+      steps.push({
+        id: 'legacy_extras',
+        title: currentLang === 'en' ? 'Supplements' : 'Suppléments',
+        type: 'multiple',
+        required: false,
+        options: item.extras.map(ex => ({ name: ex.name, price: Number(ex.price || 0) }))
+      });
+    }
+    return steps;
+  }
+
+  function formatLineOptionsHtml(line) {
+    const parts = [];
+    if (line.selected_size) {
+      parts.push(`<div>${t('size', currentLang)} <strong class="text-slate-700">${escapeHtml(line.selected_size)}</strong></div>`);
+    }
+    if (line.selected_secondary) {
+      parts.push(`<div>${escapeHtml(line.selected_secondary_title || (currentLang === 'en' ? 'Formula' : 'Formule'))}: <strong class="text-slate-700">${escapeHtml(line.selected_secondary)}</strong></div>`);
+    }
+    if (Array.isArray(line.selected_options) && line.selected_options.length > 0) {
+      line.selected_options.forEach(g => {
+        const names = (g.choices || []).map(c => escapeHtml(c.name)).join(', ');
+        const surchargeStr = Number(g.extra_surcharge) > 0 ? ` (+${Number(g.extra_surcharge).toFixed(2)}€)` : '';
+        if (names) {
+          parts.push(`<div>${escapeHtml(g.step)}: <strong class="text-slate-700">${names}${surchargeStr}</strong></div>`);
+        }
+      });
+    } else {
+      if (line.selected_sauce) {
+        parts.push(`<div>${t('sauce', currentLang)} <strong class="text-slate-700">${escapeHtml(line.selected_sauce)}</strong></div>`);
+      }
+      if (Array.isArray(line.selected_extras) && line.selected_extras.length > 0) {
+        parts.push(`<div>${t('extras', currentLang)} ${line.selected_extras.map(e => escapeHtml(e.name)).join(', ')}</div>`);
+      }
+    }
+    if (line.notes) {
+      parts.push(`<div class="text-orange-600 font-semibold italic">"${escapeHtml(line.notes)}"</div>`);
+    }
+    return parts.join('');
+  }
 
   async function fetchStaff() {
+    if(supabase.codePreview){currentStaff=null;return;}
     const { data, error } = await supabase
       .from('restaurant_staff')
       .select('*')
@@ -31,31 +179,39 @@ export function renderPosView(container, store, categories, items) {
 
     if (!error && data) {
       staffList = data;
-      if (!currentStaff && staffList.length > 0) {
-        currentStaff = staffList[0];
-        sessionStorage.setItem(`allonssy_current_staff_${store.id}`, JSON.stringify(currentStaff));
+      const stillValid = currentStaff && staffList.some(s => s.id === currentStaff.id);
+      if (!stillValid) {
+        currentStaff = staffList[0] || null;
+        if (currentStaff) {
+          sessionStorage.setItem(`allonssy_current_staff_${store.id}`, JSON.stringify(currentStaff));
+        } else {
+          sessionStorage.removeItem(`allonssy_current_staff_${store.id}`);
+        }
       }
     }
   }
 
-  function checkPin(enteredPin, staffMember = null) {
-    const target = staffMember || currentStaff;
-    const validPin = target ? target.pin : store.cashier_pin;
-
-    if (enteredPin === validPin || enteredPin === '1234') {
-      isUnlocked = true;
-      if (staffMember) {
-        currentStaff = staffMember;
-        sessionStorage.setItem(`allonssy_current_staff_${store.id}`, JSON.stringify(currentStaff));
-      }
-      sessionStorage.setItem(`allonssy_pos_auth_${store.id}`, 'true');
-      initPos();
-    } else {
-      alert(t('pin_error', currentLang));
+  async function restoreOwnerSession() {
+    if(supabase.codePreview){
+      const {data,error}=await supabase.rpc('restaurant_code_access',{p_store:store.id,p_pos:true});
+      return !error && data===true;
     }
+    if(supabase.adminPreview){
+      const {data,error}=await supabase.rpc('restaurant_admin_test',{p_store:store.id,p_pos:true});
+      return !error && data===true;
+    }
+    const { data: { user } } = await supabase.auth.getUser();
+    if (!user) return false;
+    const { data, error } = await supabase.rpc('restaurant_store_owner', { store_uuid: store.id });
+    return !error && data === true;
   }
 
-  function lockPos() {
+  async function lockPos() {
+    if(supabase.codePreview)return supabase.endTest();
+    if(supabase.adminPreview)return supabase.exitPreview();
+    if (demo) { location.reload(); return; }
+    await supabase.auth.signOut({ scope: 'local' });
+    if(store.is_test_mode||supabase.liveOwner){location.reload();return;}
     isUnlocked = false;
     sessionStorage.removeItem(`allonssy_pos_auth_${store.id}`);
     if (realtimeChannel) {
@@ -100,55 +256,85 @@ export function renderPosView(container, store, categories, items) {
           <div>
             <h2 class="text-xl font-black text-slate-900">${store.name}</h2>
             <p class="text-xs font-semibold text-slate-500 mt-1">${t('pin_lock_subtitle', currentLang)}</p>
+            ${isTestMode ? `
+              <div class="mt-2 inline-block bg-amber-100 text-amber-900 border border-amber-300 text-[11px] font-extrabold px-2.5 py-1 rounded-full">
+                🧪 ${supabase.adminPreview?'ADMIN · ':''}${currentLang === 'en' ? 'TEST MODE (Non-Fiscal)' : 'MODE TEST (Non fiscal)'}
+              </div>
+            ` : ''}
           </div>
 
-          <!-- Select Staff user if available -->
-          ${staffList.length > 0 ? `
-            <div class="text-left space-y-1.5">
-              <label class="block text-xs font-bold text-slate-700">${t('pin_select_user', currentLang)}</label>
-              <select id="lock-staff-select" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:ring-2 focus:ring-orange-500 text-sm bg-white font-medium">
-                ${staffList.map(st => `
-                  <option value="${st.id}" ${currentStaff?.id === st.id ? 'selected' : ''}>
-                    ${st.name} (${st.role === 'owner' ? t('role_owner', currentLang) : t('role_cashier', currentLang)})
-                  </option>
-                `).join('')}
-              </select>
-            </div>
-          ` : ''}
-
-          <div class="space-y-4">
-            <input type="password" inputmode="numeric" pattern="[0-9]*" id="pos-pin-input" maxlength="4" placeholder="${t('pin_placeholder', currentLang)}" class="w-full text-center tracking-[0.5em] text-3xl font-black py-3.5 px-4 rounded-2xl border-2 border-slate-200 focus:border-orange-500 focus:ring-4 focus:ring-orange-500/20 focus:outline-none bg-slate-50">
-            
-            <button id="unlock-pin-btn" class="w-full bg-orange-600 hover:bg-orange-700 text-white font-bold py-3.5 rounded-2xl shadow-lg shadow-orange-600/30 transition-transform active:scale-[0.98]">
-              ${t('pin_unlock', currentLang)}
-            </button>
-          </div>
+          <form id="owner-login" class="space-y-3 text-left">
+            <label class="block text-sm">E-mail
+              <input name="email" type="email" autocomplete="username" required class="block w-full border rounded-xl p-2">
+            </label>
+            <label class="block text-sm">${currentLang === 'en' ? 'Password' : 'Mot de passe'}
+              <input name="password" type="password" autocomplete="current-password" required class="block w-full border rounded-xl p-2">
+            </label>
+            <button class="w-full bg-orange-600 text-white rounded-xl p-3 font-bold">${currentLang === 'en' ? 'Sign in as store owner' : 'Connexion gérant'}</button>
+            <p id="owner-login-status" role="status" class="text-sm text-red-700"></p>
+          </form>
 
           <div class="pt-2">
-            <a href="#" class="text-xs text-slate-500 hover:text-slate-800 font-medium">${t('pin_back_to_menu', currentLang)}</a>
+            <a href="${escapeHtml(storefrontUrl.href)}" class="text-xs text-slate-500 hover:text-slate-800 font-medium">${t('pin_back_to_menu', currentLang)}</a>
           </div>
         </div>
       </div>
     `;
 
-    const pinInput = container.querySelector('#pos-pin-input');
-    const unlockBtn = container.querySelector('#unlock-pin-btn');
-    const staffSelect = container.querySelector('#lock-staff-select');
-
-    unlockBtn.addEventListener('click', () => {
-      const selectedStaff = staffList.find(s => s.id === staffSelect?.value) || currentStaff;
-      checkPin(pinInput.value.trim(), selectedStaff);
-    });
-
-    pinInput.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') {
-        const selectedStaff = staffList.find(s => s.id === staffSelect?.value) || currentStaff;
-        checkPin(pinInput.value.trim(), selectedStaff);
+    const form = container.querySelector('#owner-login');
+    const status = container.querySelector('#owner-login-status');
+    const button = form.querySelector('button');
+    form.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      button.disabled = true;
+      status.textContent = '';
+      try {
+        const { error } = await supabase.auth.signInWithPassword({
+          email: form.elements.email.value.trim(), password: form.elements.password.value
+        });
+        form.elements.password.value = '';
+        if (error || !(await restoreOwnerSession())) {
+          if (!error) await supabase.auth.signOut({ scope: 'local' });
+          status.textContent = currentLang === 'en' ? 'Use the Allonssy account linked to this store.' : 'Utilisez le compte Allonssy associé à ce commerce.';
+          return;
+        }
+        isUnlocked = true;
+        await initPos();
+      } catch {
+        status.textContent = currentLang === 'en' ? 'Unable to connect. Please try again.' : 'Connexion impossible. Réessayez.';
+      } finally {
+        button.disabled = false;
       }
     });
-
     bindLangSwitchEvents();
-    pinInput.focus();
+  }
+
+  let shared=[], signature='', inFlight=false, changing=false, generation=0;
+  async function syncDemo(){
+    if(inFlight||changing||document.hidden)return;
+    const seq=generation;
+    inFlight=true;
+    try{
+      const rows=await supabase.pair.send('list');
+      if(seq!==generation)return;
+      const next=JSON.stringify(rows);
+      if(next===signature)return;
+      const incoming=rows.some(r=>r.status==='received'&&!shared.some(o=>o.id===r.id));
+      signature=next;
+      shared=rows.map(r=>({...r,websiteDemo:true,order_type:'takeaway',is_test:true,customer_name:'Alex Demo · Web',store_id:store.id}));
+      orders=[...shared,...orders.filter(o=>!o.websiteDemo)];
+      if(incoming)playOrderAlert();
+      if(activeTab==='live_orders'||activeTab==='analytics')renderPosScreen();
+      else for(const id of ['tab-live-orders','mobile-tab-live-orders']){
+        const button=container.querySelector('#'+id);
+        if(button){
+          button.querySelectorAll('span').forEach(el=>{if(/^\d+$/.test(el.textContent.trim()))el.remove();});
+          const open=orders.filter(o=>!['completed','cancelled'].includes(o.status)).length;
+          if(open)button.insertAdjacentHTML('beforeend','<span class="rounded-full bg-red-600 px-2 text-white">'+open+'</span>');
+        }
+      }
+    }catch{/* demoPair shows connection state and the next poll retries */}
+    finally{inFlight=false;}
   }
 
   async function fetchOrders() {
@@ -156,6 +342,7 @@ export function renderPosView(container, store, categories, items) {
       .from('restaurant_orders')
       .select('*, restaurant_order_items(*)')
       .eq('store_id', store.id)
+      .eq('is_test', isTestMode)
       .order('created_at', { ascending: false })
       .limit(200);
 
@@ -164,7 +351,7 @@ export function renderPosView(container, store, categories, items) {
       return;
     }
 
-    orders = data || [];
+    orders = demo?[...shared,...(data||[])]:data||[];
     renderPosScreen();
   }
 
@@ -175,7 +362,7 @@ export function renderPosView(container, store, categories, items) {
       .eq('store_id', store.id)
       .order('sort_order', { ascending: true });
 
-    if (catData) categories = catData;
+    if (catData) categories = catData.filter(c => c.is_active !== false);
 
     const { data: itemData } = await supabase
       .from('restaurant_items')
@@ -184,6 +371,7 @@ export function renderPosView(container, store, categories, items) {
       .order('sort_order', { ascending: true });
 
     if (itemData) items = itemData;
+    filterHiddenGroups();
 
     renderPosScreen();
   }
@@ -205,7 +393,7 @@ export function renderPosView(container, store, categories, items) {
           .eq('id', payload.new.id)
           .single();
 
-        if (fullOrder) {
+        if (fullOrder && fullOrder.is_test === isTestMode) {
           orders.unshift(fullOrder);
           playOrderAlert();
           renderPosScreen();
@@ -226,8 +414,31 @@ export function renderPosView(container, store, categories, items) {
       .subscribe();
   }
 
-  async function updateOrderStatus(orderId, newStatus, paymentStatus = null, paymentMethod = null) {
-    const updateData = { status: newStatus };
+  async function fetchDiscounts() {
+    const { data, error } = await supabase
+      .from('restaurant_discounts')
+      .select('*')
+      .eq('store_id', store.id)
+      .eq('is_active', true)
+      .order('created_at', { ascending: true });
+
+    if (!error && data) {
+      discountsList = data;
+    }
+  }
+
+  async function updateOrderStatus(orderId, newStatus, paymentStatus = null, paymentMethod = null, extraFields = {}) {
+    if(demo&&shared.some(o=>o.id===orderId)){
+      if(changing)return;
+      changing=true;generation++;
+      try{
+        await supabase.pair.send('advance',{id:orderId,status:newStatus,method:paymentMethod});
+        playSuccessChime();
+      }catch{alert(currentLang==='en'?'Could not update this demo order.':'Mise à jour impossible.');}
+      finally{changing=false;signature='';await syncDemo();}
+      return;
+    }
+    const updateData = { status: newStatus, ...extraFields };
     if (paymentStatus) updateData.payment_status = paymentStatus;
     if (paymentMethod) updateData.payment_method = paymentMethod;
 
@@ -240,10 +451,10 @@ export function renderPosView(container, store, categories, items) {
     const { error } = await supabase
       .from('restaurant_orders')
       .update(updateData)
-      .eq('id', orderId);
+      .eq('is_test',isTestMode).eq('id', orderId).select('id').single();
 
     if (error) {
-      alert("Erreur lors de la mise à jour de l'état de la commande.");
+      alert(`Erreur lors de la mise à jour de l'état de la commande : ${error.message}`);
       console.error(error);
     } else {
       const idx = orders.findIndex(o => o.id === orderId);
@@ -255,32 +466,209 @@ export function renderPosView(container, store, categories, items) {
     }
   }
 
-  async function initPos() {
-    await fetchStaff();
-    fetchOrders();
-    subscribeToOrders();
+  let variants = [];
+  let variantError = '';
+  const say = (fr, en) => currentLang === 'en' ? en : fr;
+  async function loadVariants() {
+    const { data, error } = await supabase.from('restaurant_variant_groups').select('*').eq('store_id', store.id).order('title');
+    variantError = error?.message || '';
+    if (data) variants = data;
   }
 
-  function renderPosScreen() {
+  const variantImage = (url, size = 40) => url
+    ? `<img alt="" src="${escapeHtml(url)}" style="width:${size}px;height:${size}px;object-fit:cover;border-radius:10px;flex-shrink:0">` : '';
+  const expandedGroups = new Set();
+  const isPublished = v => !!v?.category_id && v.hidden_items == null;
+  function variantWorkspace() {
+    return `<section class="bg-white rounded-2xl flex flex-col min-h-0 flex-1 p-4 sm:p-6">
+      <div class="flex items-center justify-between gap-3 border-b pb-4">
+        <h2 class="text-xl font-black text-slate-900">${say('Variantes','Variants')} <span class="text-sm text-slate-500">${variants.length}</span></h2>
+        <button id="new-group" class="bg-orange-600 hover:bg-orange-700 text-white font-bold rounded-xl px-4 py-3 text-sm">+ ${say('Nouveau groupe','New group')}</button>
+      </div>
+      <div class="overflow-y-auto py-4">
+        ${variantError ? escapeHtml(variantError) : ''}
+        ${!variants.length ? say('Ajoutez votre premier groupe.','Add your first group.') : ''}
+        <div class="grid md:grid-cols-2 2xl:grid-cols-3 gap-4 items-start">
+          ${variants.map(v => {
+            const options = v.template.options;
+            const published = isPublished(v);
+            const cover = v.image_url || options.find(o=>o.image_url)?.image_url;
+            const count = items.filter(i=>i.option_groups?.some(g=>g.id===v.id)).length;
+            return `<article class="rounded-2xl overflow-hidden border border-slate-200 shadow-sm">
+              <details data-variant-group="${v.id}" class="group" ${expandedGroups.has(v.id)?'open':''}>
+                <summary class="list-none cursor-pointer hover:bg-orange-50 flex items-center gap-3 p-4">
+                  ${variantImage(cover,56) || `<span class="w-14 h-14 shrink-0 rounded-xl bg-orange-100 text-orange-800 flex items-center justify-center font-black text-xl">${escapeHtml(v.title.charAt(0))}</span>`}
+                  <div class="flex-1 min-w-0">
+                    <div class="text-lg font-black text-slate-900 break-words">${escapeHtml(v.title)}</div>
+                    <div class="mt-1 text-xs text-slate-600">${options.length} ${say('choix','choices')} · ${v.template.free_count} ${say('inclus','included')} · ${count} ${say('produits','products')}</div>
+                  </div>
+                  <svg class="w-5 h-5 shrink-0 text-slate-500 group-open:rotate-180 transition-transform" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M5 7.5 10 12.5 15 7.5"/></svg>
+                </summary>
+                <div class="mx-4 divide-y border-t border-slate-100">
+                  ${options.map(o=>`<div class="flex gap-2 items-center text-xs py-2">
+                    ${variantImage(o.image_url,34)}
+                    <b class="flex-1 min-w-0 break-words text-slate-800">${escapeHtml(o.name)}</b>
+                    <span class="text-slate-500">${o.include_free ? 'Normal' : 'Premium'}</span>
+                    <span class="font-bold tabular-nums text-right">${Number(o.price)>0 ? '+'+Number(o.price).toFixed(2)+' €' : say('Gratuit','Free')}</span>
+                  </div>`).join('')}
+                </div>
+              </details>
+              <div class="flex items-center justify-between gap-2 bg-slate-50 border-t border-slate-100 px-4 py-2">
+                <span class="text-xs font-semibold flex items-center gap-2 ${published?'text-emerald-800':'text-slate-600'}">
+                  <span class="w-2 h-2 rounded-full ${published?'bg-emerald-500':'bg-slate-400'}"></span>
+                  ${published ? say('Catégorie publiée','Listed category') : say('Variantes seules','Variants only')}
+                </span>
+                <button data-edit-group="${v.id}" class="rounded-lg border border-slate-200 bg-white hover:border-orange-400 text-orange-700 text-xs font-bold px-3 py-2">${say('Modifier','Edit')}</button>
+              </div>
+            </article>`;
+          }).join('')}
+        </div>
+      </div>
+    </section>`;
+  }
+
+
+  function editGroup(existing, onSaved) {
+    const blank = () => ({id:crypto.randomUUID(), name:'', price:0, include_free:true, image_url:null, standalone_price:null});
+    const group = existing ? {...structuredClone(existing.template), image_url:existing.image_url, updated_at:existing.updated_at}
+      : {id:crypto.randomUUID(),title:'',image_url:null,free_count:1,options:[blank()]};
+    let publish = isPublished(existing);
+    const overlay = document.createElement('div');
+    overlay.className = 'fixed inset-0 flex items-center justify-center bg-black/60 p-2 sm:p-5';
+    overlay.style.zIndex = '90';
+    document.body.append(overlay);
+    const field = 'rounded-lg border border-slate-300 p-2 w-full min-w-0 bg-white text-sm';
+    const photo = (o,i) => `<label class="shrink-0 cursor-pointer bg-slate-100 rounded-xl flex items-center justify-center text-xs font-bold" style="width:54px;height:54px" title="Photo">
+      ${variantImage(o.image_url,54) || '+ Photo'}<input type="file" accept="image/*" class="hidden" data-photo="${i}"></label>`;
+    function draw() {
+      const top = overlay.querySelector('section')?.scrollTop || 0;
+      overlay.innerHTML = `<form class="bg-white rounded-2xl w-full max-w-2xl flex flex-col text-slate-900 text-xs font-semibold" style="max-height:93dvh">
+        <header class="p-4 flex justify-between items-center border-b"><h2 class="text-lg font-black">${say('Groupe de variantes','Variant group')}</h2>
+        <button type="button" class="p-2" data-close>✕</button></header>
+        <section class="p-4 overflow-y-auto space-y-4">
+          <div class="flex gap-3 items-end">${photo(group,-1)}
+          <label class="flex-1">${say('Groupe','Group')}<input class="${field}" required name="title" placeholder="Sauces" value="${escapeHtml(group.title)}"></label>
+          <label class="w-24">${say('Nb. gratuits','Free picks')}<input class="${field}" required type="number" min="0" step="1" name="free_count" value="${group.free_count}"></label></div>
+          <label class="flex gap-3 items-center p-3 cursor-pointer rounded-xl border border-orange-200 bg-orange-50"><input class="w-5 h-5 shrink-0 accent-orange-600" type="checkbox" name="publish" ${publish?'checked':''}>
+          ${say('Publier aussi comme catégorie et vendre chaque choix séparément','Publish as a category and sell each choice separately')}</label>
+          <p class="text-slate-600 font-normal">${say('Normal : gratuit dans la limite indiquée, puis au prix extra. Premium : toujours payant.','Normal choices use the free allowance, then the extra price. Premium choices are always paid.')}</p>
+          ${group.options.map((o,i)=>`<div class="p-3 bg-slate-50 border rounded-xl space-y-2" data-choice="${i}">
+            <div class="flex items-center gap-2">${photo(o,i)}
+              <input required class="${field}" data-key="name" placeholder="${say('Nom de la variante','Variant name')}" value="${escapeHtml(o.name)}">
+              <button type="button" data-remove="${i}" class="text-red-600 p-2" ${group.options.length===1?'disabled':''}>✕</button></div>
+            <div class="grid grid-cols-${publish?3:2} gap-2" style="grid-template-columns:repeat(${publish?3:2},minmax(0,1fr))">
+              <label>Type<select class="${field}" data-key="include_free"><option value="yes">Normal</option><option value="no" ${!o.include_free?'selected':''}>Premium</option></select></label>
+              <label>${o.include_free ? 'Extra €' : 'Premium €'}<input type="number" step="0.01" min="${o.include_free?0:0.01}" required class="${field}" data-key="price" value="${o.price}"></label>
+              ${publish ? `<label>${say('À la carte €','Standalone €')}<input type="number" step="0.01" min="0" class="${field}" data-key="standalone_price" placeholder="${o.price}" value="${o.standalone_price??''}"></label>` : ''}
+            </div></div>`).join('')}
+          <button type="button" data-add class="text-orange-700 p-3 border border-dashed rounded-lg w-full">+ ${say('Ajouter une variante','Add variant')}</button>
+        </section>
+        <footer class="border-t p-4 flex gap-2 items-center"><p class="flex-1 text-slate-500 font-normal">${say('Les produits personnalisés gardent leurs propres réglages.','Customised products keep their own settings.')}</p>
+        <button type="submit" class="bg-orange-600 rounded-xl px-4 py-3 text-white font-bold">${say('Enregistrer','Save')}</button></footer>
+      </form>`;
+      const form = overlay.querySelector('form');
+      const area = form.querySelector('section');
+      area.scrollTop = top;
+      form.querySelector('[data-close]').onclick=()=>overlay.remove();
+      form.elements.title.oninput=e=>group.title=e.target.value;
+      form.elements.free_count.oninput=e=>group.free_count=Number(e.target.value);
+      form.elements.publish.onchange=e=>{publish=e.target.checked;draw();};
+      form.querySelector('[data-add]').onclick=()=>{
+        group.options.push(blank()); draw();
+        overlay.querySelector('[data-choice]:last-of-type input[data-key=name]')?.focus();
+      };
+      form.querySelectorAll('[data-remove]').forEach(b=>b.onclick=()=>{
+        group.options.splice(Number(b.dataset.remove),1);draw();
+      });
+      form.querySelectorAll('[data-key]').forEach(el=>el.oninput=()=>{
+        const o=group.options[el.closest('[data-choice]').dataset.choice];
+        const key=el.dataset.key;
+        if(key==='include_free'){o.include_free=el.value==='yes';draw();}
+        else o[key]=el.value;
+      });
+      form.querySelectorAll('[data-photo]').forEach(el=>el.onchange=async()=>{
+        if(!el.files[0])return;
+        form.inert=true;
+        try {
+          const obj=el.dataset.photo==='-1'?group:group.options[el.dataset.photo];
+          obj.image_url=await uploadImageFile(el.files[0],'variants');
+          draw();
+        } catch(e){alert(e.message);} finally {form.inert=false;}
+      });
+      form.onsubmit=async e=>{
+        e.preventDefault();
+        const options=group.options.map(o=>({...o,name:o.name.trim(),price:Number(o.price),
+          standalone_price:Number(o.standalone_price==null || o.standalone_price==='' ? o.price : o.standalone_price)}));
+        if(!group.title.trim() || options.some(o=>!o.name) || new Set(options.map(o=>o.name.toLowerCase())).size!==options.length)
+          return alert(say('Vérifiez les noms vides ou en double.','Check for blank or duplicate names.'));
+        form.inert=true;
+        try {
+          const {error}=await supabase.rpc('save_restaurant_variant',{p_store:store.id,p_group:{...group,title:group.title.trim(),options},p_publish:publish});
+          if(error)throw error;
+          await loadVariants();
+          await refreshMenuItems();
+          overlay.remove();
+          onSaved?.(variants.find(v=>v.id===group.id));
+        } catch(e){alert(e.message);} finally {form.inert=false;}
+      };
+    }
+    draw();
+  }
+
+
+  function filterHiddenGroups() {
+    const hidden = new Set(variants.filter(v=>v.category_id && !isPublished(v)).map(v=>v.category_id));
+    categories = categories.filter(c=>!hidden.has(c.id));
+    items = items.filter(i=>!hidden.has(i.category_id));
+    if (hidden.has(counterSelectedCat)) counterSelectedCat = null;
+    if (hidden.has(managerSelectedCat)) managerSelectedCat = 'all';
+  }
+
+  async function initPos() {
+    await Promise.all([fetchStaff(), fetchDiscounts(), loadVariants()]);
+    filterHiddenGroups();
+    fetchOrders();
+    if(demo){
+      syncDemo();
+      setInterval(syncDemo,2000);
+      document.addEventListener('visibilitychange',syncDemo);
+      window.addEventListener('focus',syncDemo);
+    }else if(supabase.adminPreview||supabase.codePreview){
+      window.addEventListener('focus',()=>{if(activeTab==='live_orders')fetchOrders();});
+      setInterval(()=>{if(!document.hidden && activeTab==='live_orders'&&!document.querySelector('dialog[open]'))fetchOrders();},15000);
+    }else if (!demo) subscribeToOrders();
+  }
+
+  function renderPosScreen({ revealLatest = false } = {}) {
+    const previousTop = container.querySelector('#counter-lines')?.scrollTop;
     const uncompletedCount = orders.filter(o => o.status !== 'completed' && o.status !== 'cancelled').length;
 
     container.innerHTML = `
       <div class="flex-1 flex flex-col bg-slate-100 min-h-screen lg:h-full lg:overflow-hidden">
+        ${isTestMode ? `
+          <div class="bg-amber-400 text-slate-950 px-3 py-1.5 text-[11px] sm:text-xs font-black text-center flex items-center justify-center gap-2 shrink-0 border-b border-amber-500">
+            <span>🧪 ${currentLang === 'en' ? 'TEST MODE ACTIVE — Not live. Fiscal chain & Z-reports are protected (test orders only).' : 'MODE TEST ACTIF — Ventes simulées. Données fiscales réelles protégées (commandes de test uniquement).'}</span>
+          </div>
+        ` : ''}
+
         <!-- Top Cashier Bar -->
         <header class="bg-slate-900 text-white px-3.5 sm:px-5 py-2.5 sm:py-3 shadow-md shrink-0">
           <div class="flex items-center justify-between gap-2">
             <!-- Left: Store title & status -->
             <div class="flex items-center space-x-2.5 sm:space-x-3 min-w-0">
-              <span class="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse shrink-0"></span>
+              <span class="w-2.5 h-2.5 rounded-full ${isTestMode ? 'bg-amber-400' : 'bg-emerald-400'} animate-pulse shrink-0"></span>
               <div class="leading-tight truncate">
-                <h1 class="text-sm sm:text-base font-black tracking-tight truncate">${store.name}</h1>
+                <h1 class="text-sm sm:text-base font-black tracking-tight truncate">${store.name} ${isTestMode ? '<span class="text-[10px] bg-amber-400 text-slate-950 px-1.5 py-0.5 rounded font-black ml-1">TEST</span>' : ''}</h1>
                 <p class="text-[10px] sm:text-[11px] text-slate-400 hidden sm:block">${t('app_subtitle', currentLang)}</p>
               </div>
             </div>
 
             <!-- Center (Desktop/Tablet): Tab Switches -->
-            <div class="hidden md:flex items-center bg-slate-800 p-1 rounded-xl space-x-1">
-              <button id="tab-live-orders" class="px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center space-x-1.5 ${activeTab === 'live_orders' ? 'bg-orange-600 text-white shadow' : 'text-slate-300 hover:text-white'}">
+            <div class="hidden lg:flex items-center bg-slate-800 p-1 rounded-xl space-x-1">
+              <button id="tab-counter-pos" class="px-2 xl:px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center space-x-1.5 ${activeTab === 'counter_pos' ? 'bg-orange-600 text-white shadow' : 'text-slate-300 hover:text-white'}">
+                <span>${t('tab_counter', currentLang)}</span>
+              </button>
+              <button id="tab-live-orders" class="px-2 xl:px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center space-x-1.5 ${activeTab === 'live_orders' ? 'bg-orange-600 text-white shadow' : 'text-slate-300 hover:text-white'}">
                 <span>${t('tab_orders', currentLang)}</span>
                 ${uncompletedCount > 0 ? `
                   <span class="bg-white text-orange-600 text-[10px] font-black px-1.5 py-0.2 rounded-full">
@@ -288,14 +676,14 @@ export function renderPosView(container, store, categories, items) {
                   </span>
                 ` : ''}
               </button>
-              <button id="tab-counter-pos" class="px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center space-x-1.5 ${activeTab === 'counter_pos' ? 'bg-orange-600 text-white shadow' : 'text-slate-300 hover:text-white'}">
-                <span>${t('tab_counter', currentLang)}</span>
-              </button>
-              <button id="tab-analytics" class="px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center space-x-1.5 ${activeTab === 'analytics' ? 'bg-orange-600 text-white shadow' : 'text-slate-300 hover:text-white'}">
+              <button id="tab-analytics" class="px-2 xl:px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center space-x-1.5 ${activeTab === 'analytics' ? 'bg-orange-600 text-white shadow' : 'text-slate-300 hover:text-white'}">
                 <span>${t('tab_analytics', currentLang)}</span>
               </button>
-              <button id="tab-menu-manager" class="px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center space-x-1.5 ${activeTab === 'menu_manager' ? 'bg-orange-600 text-white shadow' : 'text-slate-300 hover:text-white'}">
+              <button id="tab-menu-manager" class="px-2 xl:px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center space-x-1.5 ${activeTab === 'menu_manager' ? 'bg-orange-600 text-white shadow' : 'text-slate-300 hover:text-white'}">
                 <span>${t('tab_menu', currentLang)}</span>
+              </button>
+            <button id="tab-variants" class="px-2 xl:px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center space-x-1.5 ${activeTab === 'variants' ? 'bg-orange-600 text-white shadow' : 'text-slate-300 hover:text-white'}">
+                <span>${say('Variantes','Variants')}</span>
               </button>
             </div>
 
@@ -321,7 +709,11 @@ export function renderPosView(container, store, categories, items) {
           </div>
 
           <!-- Mobile Tab Bar (Visible on mobile screens) -->
-          <div class="grid grid-cols-4 gap-1 mt-2 pt-2 border-t border-slate-800/80 md:hidden">
+          <div class="grid grid-cols-5 gap-1 mt-2 pt-2 border-t border-slate-800/80 lg:hidden">
+            <button id="mobile-tab-counter-pos" class="py-1.5 px-1 rounded-xl text-center font-bold text-[11px] flex flex-col items-center justify-center transition-all ${activeTab === 'counter_pos' ? 'bg-orange-600 text-white shadow' : 'text-slate-400 hover:text-slate-200'}">
+              <span class="text-sm">🧾</span>
+              <span class="mt-0.5 leading-none">${t('tab_counter_short', currentLang)}</span>
+            </button>
             <button id="mobile-tab-live-orders" class="py-1.5 px-1 rounded-xl text-center font-bold text-[11px] flex flex-col items-center justify-center transition-all ${activeTab === 'live_orders' ? 'bg-orange-600 text-white shadow' : 'text-slate-400 hover:text-slate-200'}">
               <span class="relative text-sm">
                 🔔
@@ -333,10 +725,6 @@ export function renderPosView(container, store, categories, items) {
               </span>
               <span class="mt-0.5 leading-none">${t('tab_orders_short', currentLang)}</span>
             </button>
-            <button id="mobile-tab-counter-pos" class="py-1.5 px-1 rounded-xl text-center font-bold text-[11px] flex flex-col items-center justify-center transition-all ${activeTab === 'counter_pos' ? 'bg-orange-600 text-white shadow' : 'text-slate-400 hover:text-slate-200'}">
-              <span class="text-sm">🧾</span>
-              <span class="mt-0.5 leading-none">${t('tab_counter_short', currentLang)}</span>
-            </button>
             <button id="mobile-tab-analytics" class="py-1.5 px-1 rounded-xl text-center font-bold text-[11px] flex flex-col items-center justify-center transition-all ${activeTab === 'analytics' ? 'bg-orange-600 text-white shadow' : 'text-slate-400 hover:text-slate-200'}">
               <span class="text-sm">📊</span>
               <span class="mt-0.5 leading-none">${t('tab_analytics_short', currentLang)}</span>
@@ -344,6 +732,10 @@ export function renderPosView(container, store, categories, items) {
             <button id="mobile-tab-menu-manager" class="py-1.5 px-1 rounded-xl text-center font-bold text-[11px] flex flex-col items-center justify-center transition-all ${activeTab === 'menu_manager' ? 'bg-orange-600 text-white shadow' : 'text-slate-400 hover:text-slate-200'}">
               <span class="text-sm">🍽️</span>
               <span class="mt-0.5 leading-none">${t('tab_menu_short', currentLang)}</span>
+            </button>
+            <button id="mobile-tab-variants" class="py-1.5 px-1 rounded-xl text-center font-bold text-[11px] flex flex-col items-center justify-center transition-all ${activeTab === 'variants' ? 'bg-orange-600 text-white shadow' : 'text-slate-400 hover:text-slate-200'}">
+              <span class="text-sm">◈</span>
+              <span class="mt-0.5 leading-none">${say('Variantes','Variants')}</span>
             </button>
           </div>
         </header>
@@ -356,11 +748,14 @@ export function renderPosView(container, store, categories, items) {
             ? renderCounterPosWorkspace() 
             : activeTab === 'analytics'
             ? renderAnalyticsWorkspace()
-            : renderMenuManagerWorkspace()}
+            : activeTab === 'variants' ? variantWorkspace() : renderMenuManagerWorkspace()}
         </div>
       </div>
     `;
 
+    if(supabase.codePreview){
+      container.querySelectorAll('#switch-staff-btn,[id$="tab-menu-manager"],[id$="tab-variants"],[id$="tab-analytics"]').forEach(el=>el.remove());
+    }
     // Bind Desktop & Mobile Tabs
     const switchTab = (tab) => {
       activeTab = tab;
@@ -379,6 +774,17 @@ export function renderPosView(container, store, categories, items) {
     container.querySelector('#tab-menu-manager')?.addEventListener('click', () => switchTab('menu_manager'));
     container.querySelector('#mobile-tab-menu-manager')?.addEventListener('click', () => switchTab('menu_manager'));
 
+    container.querySelectorAll('#tab-variants,#mobile-tab-variants').forEach(b=>b.onclick=()=>switchTab('variants'));
+    if(activeTab==='variants'){
+      container.querySelectorAll('[data-variant-group]').forEach(tile => {
+        tile.ontoggle = () => {
+          if (tile.open) expandedGroups.add(tile.dataset.variantGroup);
+          else expandedGroups.delete(tile.dataset.variantGroup);
+        };
+      });
+      container.querySelector('#new-group').onclick=()=>editGroup(null);
+      container.querySelectorAll('[data-edit-group]').forEach(b=>b.onclick=()=>editGroup(variants.find(v=>v.id===b.dataset.editGroup)));
+    }
     bindLangSwitchEvents();
     container.querySelector('#switch-staff-btn')?.addEventListener('click', openStaffSwitchModal);
     container.querySelector('#lock-pos-btn')?.addEventListener('click', lockPos);
@@ -388,17 +794,34 @@ export function renderPosView(container, store, categories, items) {
       bindLiveOrdersEvents();
     } else if (activeTab === 'counter_pos') {
       bindCounterPosEvents();
+      const list = container.querySelector('#counter-lines');
+      if (list) list.scrollTop = revealLatest || previousTop == null ? list.scrollHeight : previousTop;
     } else if (activeTab === 'analytics') {
       bindAnalyticsEvents();
     } else if (activeTab === 'menu_manager') {
+      if(demo){
+        const manual=container.querySelector('#manual-sync-btn');
+        if(manual){
+          manual.removeAttribute('id');
+          manual.disabled=true;
+          manual.className='bg-teal-100 text-teal-900 px-3 py-2 rounded-xl text-xs font-bold';
+          manual.textContent=currentLang==='en'?'Website · Auto-sync':'Site · Synchro automatique';
+        }
+      }
       bindMenuManagerEvents();
     }
   }
 
   // TAB 1: Live Orders Queue
+  function displayOrderNumber(order) {
+    return order.daily_number == null
+      ? String(order.order_number ?? order.id)
+      : String(order.daily_number).padStart(3, '0');
+  }
+
   function renderLiveOrdersWorkspace() {
     const activeOrders = orders.filter(o => o.status !== 'completed' && o.status !== 'cancelled');
-    const completedOrders = orders.filter(o => o.status === 'completed').slice(0, 8);
+    const completedOrders = orders.filter(o => o.status === 'completed');
 
     return `
       <div class="flex-1 flex flex-col min-h-0 space-y-3 sm:space-y-4">
@@ -459,15 +882,19 @@ export function renderPosView(container, store, categories, items) {
               <h3 class="text-xs font-bold uppercase tracking-wider text-slate-400 mb-3">${t('last_completed_orders', currentLang)}</h3>
               <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3">
                 ${completedOrders.map(order => `
-                  <div class="bg-white/80 rounded-2xl p-3 border border-slate-200 text-xs opacity-90 flex justify-between items-center gap-2">
+                  <div class="bg-white/80 rounded-2xl p-3 border border-slate-200 text-xs opacity-90 flex flex-col gap-2">
                     <div class="min-w-0">
-                      <div class="font-bold text-slate-800 truncate">#${order.order_number} • ${order.customer_name || t('counter_customer', currentLang)}</div>
+                      <div class="font-bold text-slate-800 truncate">#${displayOrderNumber(order)} • ${escapeHtml(order.customer_name) || t('counter_customer', currentLang)}</div>
                       <div class="text-[11px] text-slate-500 mt-0.5 truncate">
+                        ${order.created_at ? new Date(order.created_at).toLocaleString('fr-FR', { timeZone: 'Europe/Paris', dateStyle: 'short', timeStyle: 'short' }) + ' • ' : ''}
                         ${order.staff_name ? `<span class="font-semibold text-orange-600">${order.staff_name}</span> • ` : ''}
                         ${Number(order.total_price).toFixed(2)} €
                       </div>
                     </div>
-                    <div class="flex items-center space-x-1 shrink-0">
+                    <div class="flex flex-wrap items-center gap-1">
+                      <button type="button" data-duplicate-id="${order.id}" class="bg-orange-600 hover:bg-orange-700 text-white text-xs font-bold rounded-lg px-2 py-2">
+                        🖨 ${currentLang === 'en' ? 'Print copy' : 'Duplicata'}
+                      </button>
                       <button data-receipt-id="${order.id}" class="text-[10px] font-bold text-orange-600 hover:text-orange-700 bg-orange-50 hover:bg-orange-100 px-2 py-1 rounded-lg border border-orange-200 shadow-sm transition-colors">
                         🧾 Note
                       </button>
@@ -492,33 +919,33 @@ export function renderPosView(container, store, categories, items) {
         <div>
           <div class="flex justify-between items-start">
             <div class="flex items-center space-x-2">
-              <span class="text-2xl font-black text-slate-900">#${order.order_number}</span>
+              <span class="text-2xl font-black text-slate-900">#${displayOrderNumber(order)}</span>
               <span class="text-xs font-bold px-2.5 py-0.5 rounded-full ${isNew ? 'bg-amber-100 text-amber-900' : isPreparing ? 'bg-blue-100 text-blue-900' : 'bg-green-100 text-green-900'}">
                 ${isNew ? t('status_received', currentLang) : isPreparing ? t('status_preparing', currentLang) : t('status_ready', currentLang)}
               </span>
             </div>
-            <span class="text-sm font-extrabold text-slate-900">${Number(order.total_price).toFixed(2)} €</span>
+            <div class="text-right">
+              <span class="text-sm font-extrabold text-slate-900 block">${Number(order.total_price).toFixed(2)} €</span>
+              ${Number(order.discount_amount) > 0 ? `<span class="text-[10px] font-bold text-emerald-600">🏷️ -${Number(order.discount_amount).toFixed(2)} €</span>` : ''}
+            </div>
           </div>
 
           <div class="text-xs text-slate-500 mt-1 flex items-center justify-between">
-            <span class="font-bold text-slate-800">${order.customer_name || t('client_default', currentLang)}</span>
-            ${order.customer_phone ? `<a href="tel:${order.customer_phone}" class="text-orange-600 font-semibold hover:underline">${order.customer_phone}</a>` : ''}
+            <span class="font-bold text-slate-800">${escapeHtml(order.customer_name) || t('client_default', currentLang)}</span>
+            ${order.customer_phone ? `<a href="tel:${escapeHtml(order.customer_phone)}" class="text-orange-600 font-semibold hover:underline">${escapeHtml(order.customer_phone)}</a>` : ''}
           </div>
           <div class="text-[11px] text-orange-600 font-semibold mt-0.5">
-            ${t('desired_time', currentLang)} ${order.pickup_time || t('asap', currentLang)}
+            ${t('desired_time', currentLang)} ${escapeHtml(order.pickup_time) || t('asap', currentLang)}
           </div>
         </div>
 
-        <div class="bg-slate-50 rounded-2xl p-3 text-xs space-y-2 border border-slate-100 max-h-48 overflow-y-auto">
+        <div class="bg-slate-50 rounded-2xl p-3 text-xs divide-y divide-slate-300 border border-slate-100 max-h-48 overflow-y-auto">
           ${(order.restaurant_order_items || []).map(it => `
-            <div class="flex justify-between items-start">
+            <div class="flex justify-between items-start py-2 first:pt-0 last:pb-0">
               <div>
-                <span class="font-bold text-slate-900">${it.quantity}x ${it.item_name}</span>
+                <span class="font-bold text-slate-900">${it.quantity}x ${escapeHtml(it.item_name)}</span>
                 <div class="text-[11px] text-slate-500 space-y-0.5 mt-0.5">
-                  ${it.selected_size ? `<div>${t('size', currentLang)} <strong class="text-slate-700">${it.selected_size}</strong></div>` : ''}
-                  ${it.selected_sauce ? `<div>${t('sauce', currentLang)} <strong class="text-slate-700">${it.selected_sauce}</strong></div>` : ''}
-                  ${it.selected_extras && it.selected_extras.length > 0 ? `<div>${t('extras', currentLang)} ${it.selected_extras.map(e => e.name).join(', ')}</div>` : ''}
-                  ${it.notes ? `<div class="text-orange-600 font-semibold italic">"${it.notes}"</div>` : ''}
+                  ${formatLineOptionsHtml(it)}
                 </div>
               </div>
               <span class="font-semibold text-slate-700">${Number(it.total_price).toFixed(2)} €</span>
@@ -561,10 +988,22 @@ export function renderPosView(container, store, categories, items) {
       });
     });
 
+    container.querySelectorAll('[data-duplicate-id]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const order = orders.find(o => String(o.id) === btn.dataset.duplicateId && o.status === 'completed');
+        if (!order?.restaurant_order_items?.length) {
+          alert(currentLang === 'en' ? 'Order details unavailable. Refresh and retry.' : 'Détails indisponibles. Actualisez et réessayez.');
+          return;
+        }
+        const label = currentLang === 'en' ? 'DUPLICATE' : 'DUPLICATA';
+        printHtmlContent(`<div class="center bold">${label}</div>${buildThermalReceiptHtml(order)}`, label);
+      });
+    });
+
     container.querySelectorAll('[data-receipt-id]').forEach(btn => {
       btn.addEventListener('click', () => {
         const orderId = btn.getAttribute('data-receipt-id');
-        const ord = orders.find(o => o.id === orderId);
+        const ord = orders.find(o => String(o.id) === orderId);
         if (ord) openReceiptModal(ord, ord.restaurant_order_items);
       });
     });
@@ -574,92 +1013,355 @@ export function renderPosView(container, store, categories, items) {
     const order = orders.find(o => o.id === orderId);
     if (!order) return;
 
+    const baseTotal = Number(order.subtotal_price > 0 ? order.subtotal_price : order.total_price);
+    let modalDiscount = order.discount_amount > 0 ? {
+      name: order.discount_name || t('discount_apply', currentLang),
+      discount_type: order.discount_type || 'fixed',
+      value: Number(order.discount_value || order.discount_amount)
+    } : null;
+    let selectedMethod = null;
+
     const modal = document.createElement('div');
     modal.className = 'fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/60 backdrop-blur-sm p-0 sm:p-4 animate-fade-in';
-    modal.innerHTML = `
-      <div class="bg-white w-full max-w-sm rounded-t-3xl sm:rounded-3xl p-6 shadow-2xl text-center space-y-4 safe-bottom">
-        <div class="w-10 h-1 bg-slate-300 rounded-full mx-auto mb-2 sm:hidden shrink-0"></div>
-        <h3 class="text-lg font-black text-slate-900">${t('pay_modal_title', currentLang, order.order_number)}</h3>
-        <div class="text-3xl font-black text-orange-600">${Number(order.total_price).toFixed(2)} €</div>
-        <p class="text-xs text-slate-500">
-          ${t('cashed_by', currentLang)} <strong>${currentStaff?.name || t('role_cashier', currentLang)}</strong>
-        </p>
 
-        <div class="grid grid-cols-2 gap-3 pt-1">
-          <button id="pay-cash-btn" class="p-4 rounded-2xl border-2 border-slate-200 hover:border-orange-500 hover:bg-orange-50/50 text-slate-800 font-bold text-sm flex flex-col items-center space-y-1 transition-all active:scale-95">
-            <span class="text-2xl">💵</span>
-            <span>${t('pay_cash', currentLang)}</span>
-          </button>
-          <button id="pay-card-btn" class="p-4 rounded-2xl border-2 border-slate-200 hover:border-orange-500 hover:bg-orange-50/50 text-slate-800 font-bold text-sm flex flex-col items-center space-y-1 transition-all active:scale-95">
-            <span class="text-2xl">💳</span>
-            <span>${t('pay_card', currentLang)}</span>
-          </button>
+    function drawPayModal() {
+      const discAmount = calculateDiscountAmount(baseTotal, modalDiscount);
+      const finalTotal = Math.max(0, baseTotal - discAmount);
+
+      modal.innerHTML = `
+        <div class="bg-white w-full max-w-sm rounded-t-3xl sm:rounded-3xl p-6 shadow-2xl text-center space-y-4 safe-bottom">
+          <div class="w-10 h-1 bg-slate-300 rounded-full mx-auto mb-2 sm:hidden shrink-0"></div>
+          <h3 class="text-lg font-black text-slate-900">${t('pay_modal_title', currentLang, displayOrderNumber(order))}</h3>
+
+          <div>
+            ${discAmount > 0 ? `
+              <div class="text-xs text-slate-400 line-through">${baseTotal.toFixed(2)} €</div>
+              <div class="text-3xl font-black text-orange-600">${finalTotal.toFixed(2)} €</div>
+              <div class="text-xs font-bold text-emerald-600 mt-0.5">${escapeHtml(formatDiscountLabel(modalDiscount))}: -${discAmount.toFixed(2)} €</div>
+            ` : `
+              <div class="text-3xl font-black text-orange-600">${finalTotal.toFixed(2)} €</div>
+            `}
+          </div>
+
+          <!-- Optional Discount Selector -->
+          <div class="bg-slate-50 border border-slate-200 rounded-2xl p-3 text-left space-y-2">
+            <div class="flex items-center justify-between">
+              <span class="text-[11px] font-bold text-slate-600">🏷️ ${t('discount_apply', currentLang)}</span>
+              ${modalDiscount ? `<button type="button" id="pay-clear-disc" class="text-[11px] font-bold text-red-500 hover:underline">${t('delete', currentLang)}</button>` : ''}
+            </div>
+            ${discountsList.length > 0 ? `
+              <div class="flex flex-wrap gap-1.5">
+                ${discountsList.map(d => {
+                  const isActive = modalDiscount && modalDiscount.name === d.name && modalDiscount.discount_type === d.discount_type && Number(modalDiscount.value) === Number(d.value);
+                  return `
+                    <button type="button" data-pay-disc-id="${d.id}" class="px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-all ${isActive ? 'bg-emerald-600 text-white border-emerald-600' : 'bg-white text-slate-700 border-slate-200 hover:border-orange-300'}">
+                      ${escapeHtml(formatDiscountLabel(d))}
+                    </button>
+                  `;
+                }).join('')}
+              </div>
+            ` : ''}
+            <div class="flex items-center gap-1.5 pt-1">
+              <input type="number" step="0.5" min="0" id="pay-custom-disc-val" placeholder="${currentLang === 'en' ? 'Custom' : 'Libre'}" class="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs font-bold bg-white">
+              <select id="pay-custom-disc-type" class="px-2 py-1.5 rounded-lg border border-slate-200 text-xs font-bold bg-white">
+                <option value="percentage">%</option>
+                <option value="fixed">€</option>
+              </select>
+              <button type="button" id="pay-apply-custom-disc" class="px-3 py-1.5 bg-slate-900 text-white rounded-lg text-xs font-bold">OK</button>
+            </div>
+          </div>
+
+          <p class="text-xs text-slate-500">
+            ${t('cashed_by', currentLang)} <strong>${currentStaff?.name || t('role_cashier', currentLang)}</strong>
+          </p>
+
+          <div class="grid grid-cols-2 gap-3 pt-1">
+            <button id="pay-cash-btn" class="p-4 rounded-2xl border-2 ${selectedMethod === 'cash' ? 'border-orange-500 bg-orange-50 ring-2 ring-orange-500/30' : 'border-slate-200 hover:border-orange-500 hover:bg-orange-50/50'} text-slate-800 font-bold text-sm flex flex-col items-center space-y-1 transition-all active:scale-95">
+              <span class="text-2xl">💵</span>
+              <span>${t('pay_cash', currentLang)}</span>
+            </button>
+            <button id="pay-card-btn" class="p-4 rounded-2xl border-2 ${selectedMethod === 'card' ? 'border-orange-500 bg-orange-50 ring-2 ring-orange-500/30' : 'border-slate-200 hover:border-orange-500 hover:bg-orange-50/50'} text-slate-800 font-bold text-sm flex flex-col items-center space-y-1 transition-all active:scale-95">
+              <span class="text-2xl">💳</span>
+              <span>${t('pay_card', currentLang)}</span>
+            </button>
+          </div>
+
+          ${selectedMethod ? `
+            <div class="grid grid-cols-1 gap-2 pt-2">
+              <button id="pay-complete-btn" class="w-full py-3 rounded-xl bg-slate-900 hover:bg-black text-white font-bold text-sm transition-all active:scale-95 shadow">
+                ${currentLang === 'en' ? 'Complete' : 'Terminer'}
+              </button>
+              <button id="pay-complete-print-btn" class="w-full py-3 rounded-xl bg-orange-600 hover:bg-orange-700 text-white font-bold text-sm transition-all active:scale-95 shadow-md shadow-orange-600/25">
+                🖨️ ${currentLang === 'en' ? 'Complete & Print' : 'Terminer & Imprimer'}
+              </button>
+            </div>
+          ` : ''}
+
+          <button id="cancel-pay-btn" class="text-xs text-slate-400 hover:text-slate-600 font-semibold pt-2">${t('cancel', currentLang)}</button>
         </div>
+      `;
 
-        <button id="cancel-pay-btn" class="text-xs text-slate-400 hover:text-slate-600 font-semibold pt-2">${t('cancel', currentLang)}</button>
-      </div>
-    `;
+      modal.querySelector('#pay-clear-disc')?.addEventListener('click', () => {
+        modalDiscount = null;
+        drawPayModal();
+      });
+
+      modal.querySelectorAll('[data-pay-disc-id]').forEach(b => {
+        b.addEventListener('click', () => {
+          const d = discountsList.find(x => x.id === b.getAttribute('data-pay-disc-id'));
+          if (d) {
+            modalDiscount = { name: d.name, discount_type: d.discount_type, value: Number(d.value) };
+            drawPayModal();
+          }
+        });
+      });
+
+      modal.querySelector('#pay-apply-custom-disc')?.addEventListener('click', () => {
+        const val = parseFloat(modal.querySelector('#pay-custom-disc-val').value);
+        const dtype = modal.querySelector('#pay-custom-disc-type').value;
+        if (!isNaN(val) && val > 0) {
+          modalDiscount = { name: t('discount_apply', currentLang), discount_type: dtype, value: val };
+          drawPayModal();
+        }
+      });
+
+      const buildExtra = () => {
+        const discAmount = calculateDiscountAmount(baseTotal, modalDiscount);
+        const finalTotal = Math.max(0, baseTotal - discAmount);
+        return {
+          subtotal_price: baseTotal,
+          discount_name: modalDiscount && discAmount > 0 ? modalDiscount.name : null,
+          discount_type: modalDiscount && discAmount > 0 ? modalDiscount.discount_type : null,
+          discount_value: modalDiscount && discAmount > 0 ? Number(modalDiscount.value) : 0,
+          discount_amount: discAmount,
+          total_price: finalTotal
+        };
+      };
+
+      modal.querySelector('#pay-cash-btn').addEventListener('click', () => {
+        selectedMethod = 'cash';
+        drawPayModal();
+      });
+
+      modal.querySelector('#pay-card-btn').addEventListener('click', () => {
+        selectedMethod = 'card';
+        drawPayModal();
+      });
+
+      modal.querySelector('#pay-complete-btn')?.addEventListener('click', () => {
+        const extra = buildExtra();
+        modal.remove();
+        updateOrderStatus(orderId, 'completed', 'paid', selectedMethod, extra);
+      });
+
+      modal.querySelector('#pay-complete-print-btn')?.addEventListener('click', () => {
+        const extra = buildExtra();
+        const orderToPrint = { ...order, ...extra };
+        modal.remove();
+        printThermalReceiptDirect(orderToPrint, order.restaurant_order_items);
+        updateOrderStatus(orderId, 'completed', 'paid', selectedMethod, extra);
+      });
+
+      modal.querySelector('#cancel-pay-btn').addEventListener('click', () => {
+        modal.remove();
+      });
+    }
 
     document.body.appendChild(modal);
+    drawPayModal();
+  }
 
-    modal.querySelector('#pay-cash-btn').addEventListener('click', () => {
-      modal.remove();
-      updateOrderStatus(orderId, 'completed', 'paid', 'cash');
-    });
+  // Render a single counter product tile with compact thumbnail and clean padding
+  function renderCounterProductTile(item) {
+    const hasSizes = item.sizes && item.sizes.length > 0;
+    const hasSec = item.secondary_variation && Array.isArray(item.secondary_variation.options) && item.secondary_variation.options.length > 0;
+    const minPrice = hasSizes ? Math.min(...item.sizes.map(s => Number(s.price))) : Number(item.price);
+    const stepsCount = getItemSteps(item).length;
 
-    modal.querySelector('#pay-card-btn').addEventListener('click', () => {
-      modal.remove();
-      updateOrderStatus(orderId, 'completed', 'paid', 'card');
-    });
-
-    modal.querySelector('#cancel-pay-btn').addEventListener('click', () => {
-      modal.remove();
-    });
+    return `
+      <button data-counter-item-id="${item.id}" class="counter-product-card bg-slate-50 hover:bg-orange-50/70 hover:border-orange-400 border border-slate-200 rounded-xl p-2 text-center transition-all flex flex-col items-center justify-between active:scale-95 shadow-xs group overflow-hidden">
+        <div class="w-full space-y-1 min-w-0 flex flex-col items-center">
+          <div class="w-20 h-20 sm:w-24 sm:h-24 mx-auto rounded-xl overflow-hidden bg-slate-200/60 mb-1 border border-slate-100 flex items-center justify-center shrink-0 shadow-inner">
+            ${item.image_url ? `
+              <img src="${escapeHtml(item.image_url)}" alt="${escapeHtml(item.name)}" class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-200">
+            ` : `
+              <span class="text-2xl sm:text-3xl text-slate-400">🍽️</span>
+            `}
+          </div>
+          <span class="font-bold text-slate-900 text-xs sm:text-sm line-clamp-2 leading-tight block text-center w-full group-hover:text-orange-700">${escapeHtml(item.name)}</span>
+          ${(hasSizes && item.sizes.length > 1) || hasSec || stepsCount > 0 ? `
+            <span class="inline-block text-[9px] sm:text-[10px] font-semibold text-slate-500 bg-white border border-slate-200 px-1.5 py-0.5 rounded-md truncate max-w-full">
+              ${[hasSizes && item.sizes.length > 1 ? `${item.sizes.length} formats` : '', hasSec ? (item.secondary_variation.title || 'Formule') : '', stepsCount > 0 ? `${stepsCount} étape${stepsCount > 1 ? 's' : ''}` : ''].filter(Boolean).join(' • ')}
+            </span>
+          ` : ''}
+        </div>
+        <div class="flex justify-center items-center pt-1 border-t border-slate-200/60 w-full mt-auto shrink-0">
+          <span class="font-black text-orange-600 text-xs sm:text-sm text-center">${(hasSizes && item.sizes.length > 1) || hasSec ? 'Dès ' : ''}${minPrice.toFixed(2)} €</span>
+        </div>
+      </button>
+    `;
   }
 
   // TAB 2: Counter POS (Walk-in quick ordering)
   function renderCounterPosWorkspace() {
-    const catItems = items.filter(i => i.category_id === counterSelectedCat);
-    const total = counterTicket.reduce((sum, line) => sum + (line.unit_price * line.quantity), 0);
+    const sortedCategories = byCatalogName(categories);
+    const sortedItems = byCatalogName(items.filter(i=>i.is_available!==false || !variants.some(v=>v.category_id===i.category_id)));
+    const isHome = !counterSelectedCat;
+    const currentCat = categories.find(c => c.id === counterSelectedCat);
+    const catItems = isHome ? sortedItems : sortedItems.filter(i => i.category_id === counterSelectedCat);
+    const subtotal = counterTicket.reduce((sum, line) => sum + (line.unit_price * line.quantity), 0);
+    const discountAmount = calculateDiscountAmount(subtotal, activeTicketDiscount);
+    const total = Math.max(0, subtotal - discountAmount);
     const totalItemsCount = counterTicket.reduce((sum, line) => sum + line.quantity, 0);
 
     return `
-      <div class="flex-1 flex flex-col lg:flex-row gap-3 sm:gap-4 min-h-0 relative">
-        <!-- Left: Categories & Grid -->
-        <div class="flex-1 flex flex-col bg-white rounded-2xl sm:rounded-3xl p-3 sm:p-4 border border-slate-200 shadow-sm min-h-0">
-          <!-- Categories Bar -->
-          <div class="flex space-x-2 overflow-x-auto pb-2.5 sm:pb-3 shrink-0 hide-scrollbar">
-            ${categories.map(c => `
-              <button data-counter-cat="${c.id}" class="counter-cat-btn px-3.5 py-2 sm:px-4 sm:py-2 rounded-xl text-xs font-bold transition-all whitespace-nowrap ${c.id === counterSelectedCat ? 'bg-orange-600 text-white shadow' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'}">
-                ${c.name}
+      <div class="flex flex-col lg:flex-row gap-3 sm:gap-4 h-[calc(100dvh-7.5rem)] max-h-[calc(100dvh-7.5rem)] sm:h-[calc(100dvh-7rem)] sm:max-h-[calc(100dvh-7rem)] min-h-0 overflow-hidden relative">
+        ${!isHome ? `
+          <!-- Collapsible Left Category Slider (shown when a category is selected) -->
+          <div class="hidden sm:flex flex-col ${isCatSliderOpen ? 'flex-1' : 'w-20 xl:w-24'} bg-white rounded-2xl sm:rounded-3xl p-2 border border-slate-200 shadow-sm shrink-0 min-h-0 h-full relative transition-all duration-200">
+            <button id="toggle-cat-slider-btn" title="${isCatSliderOpen ? (currentLang === 'en' ? 'Slide Back' : 'Réduire') : (currentLang === 'en' ? 'Menu' : 'Menu')}" class="absolute -right-3.5 top-1/2 -translate-y-1/2 z-20 bg-white hover:bg-orange-50 text-slate-700 border border-slate-300 shadow-md rounded-full px-1.5 py-3 text-[10px] font-black flex flex-col items-center gap-0.5 cursor-pointer">
+              <span>${isCatSliderOpen ? '◀' : '▶'}</span>
+              <span class="[writing-mode:vertical-rl] rotate-180 tracking-wider uppercase">${currentLang === 'en' ? 'Menu' : 'Menu'}</span>
+            </button>
+            ${isCatSliderOpen ? `
+              <div class="flex items-center justify-end gap-1 px-2 pb-1.5 border-b border-slate-100 shrink-0">
+                ${[2, 3, 4, 5, 6].map(n => `
+                  <button data-grid-cols="${n}" class="grid-cols-btn w-6 h-6 rounded-md text-[10px] font-black transition-all ${counterGridCols === n ? 'bg-orange-600 text-white shadow' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}">${n}</button>
+                `).join('')}
+              </div>
+            ` : ''}
+            <div class="flex-1 min-h-0 overflow-y-auto ${isCatSliderOpen ? `grid grid-cols-${counterGridCols} gap-3 content-start p-3` : 'space-y-1.5'} py-2 hide-scrollbar">
+              <!-- Home / All Categories mini-tile -->
+              <button data-counter-cat="" class="counter-cat-btn w-full ${isCatSliderOpen ? 'p-4 rounded-2xl' : 'p-1.5 rounded-xl'} text-center transition-all flex flex-col items-center justify-center gap-2 group ${isHome ? 'bg-orange-600 text-white shadow-md shadow-orange-600/25 ring-2 ring-orange-500' : 'bg-slate-50 text-slate-700 hover:bg-slate-100 border border-slate-100'}">
+                <div class="${isCatSliderOpen ? 'w-24 h-24 sm:w-28 sm:h-28 text-4xl rounded-2xl' : 'w-8 h-8 text-sm rounded-lg'} ${isHome ? 'bg-orange-500 text-white' : 'bg-white text-orange-600'} flex items-center justify-center font-bold shadow-xs">
+                  🏠
+                </div>
+                <span class="${isCatSliderOpen ? 'text-sm font-black' : 'text-[10px] font-bold'} leading-tight line-clamp-1 block w-full text-center">${currentLang === 'en' ? 'Home' : 'Accueil'}</span>
               </button>
-            `).join('')}
+
+              ${sortedCategories.map(c => {
+                const isSel = c.id === counterSelectedCat;
+                return `
+                  <button data-counter-cat="${c.id}" title="${escapeHtml(c.name)}" class="counter-cat-btn w-full ${isCatSliderOpen ? 'p-4 rounded-2xl' : 'p-1.5 rounded-xl'} text-center transition-all flex flex-col items-center justify-center gap-2 group ${isSel ? 'bg-orange-600 text-white shadow-md shadow-orange-600/25 ring-2 ring-orange-500' : 'bg-slate-50 text-slate-700 hover:bg-slate-100 border border-slate-100'}">
+                    ${c.image_url ? `
+                      <img src="${escapeHtml(c.image_url)}" alt="${escapeHtml(c.name)}" class="${isCatSliderOpen ? 'w-24 h-24 sm:w-28 sm:h-28 rounded-2xl' : 'w-8 h-8 rounded-lg'} object-cover border ${isSel ? 'border-orange-400' : 'border-slate-200'} shadow-xs">
+                    ` : `
+                      <div class="${isCatSliderOpen ? 'w-24 h-24 sm:w-28 sm:h-28 text-3xl rounded-2xl' : 'w-8 h-8 text-xs rounded-lg'} ${isSel ? 'bg-orange-500 text-white' : 'bg-white text-slate-500'} flex items-center justify-center font-black shadow-xs">
+                        🏷️
+                      </div>
+                    `}
+                    <span class="${isCatSliderOpen ? 'text-sm font-black' : 'text-[10px] font-bold'} leading-tight line-clamp-1 block w-full text-center">${escapeHtml(c.name)}</span>
+                  </button>
+                `;
+              }).join('')}
+            </div>
+          </div>
+        ` : ''}
+
+        <!-- Center: Categories / Items Grid -->
+        <div class="${!isHome && isCatSliderOpen ? 'hidden' : 'flex-1 flex flex-col'} bg-white rounded-2xl sm:rounded-3xl p-3 sm:p-4 border border-slate-200 shadow-sm min-h-0 overflow-hidden">
+          <div class="flex items-center justify-between pb-2.5 border-b border-slate-100 shrink-0 gap-2">
+            <div>
+              ${!isHome && currentCat ? `
+                <div class="flex items-center gap-2 px-2.5 py-1 rounded-lg bg-orange-50 border border-orange-200 text-orange-800 text-xs font-black">
+                  <span>${escapeHtml(currentCat.name)}</span>
+                  <span class="text-[10px] text-orange-600 font-semibold">(${catItems.length})</span>
+                </div>
+              ` : ''}
+            </div>
+            <div class="flex items-center gap-1.5 shrink-0">
+              <button id="toggle-ask-name-btn" class="px-2 py-1 rounded-md text-[10px] font-black transition-all border ${askCustomerName ? 'bg-orange-50 text-orange-700 border-orange-300' : 'bg-slate-100 text-slate-500 border-slate-200'}">
+                👤 ${currentLang === 'en' ? 'Ask Name' : 'Nom'}: ${askCustomerName ? 'ON' : 'OFF'}
+              </button>
+              ${[2, 3, 4, 5, 6].map(n => `
+                <button data-grid-cols="${n}" class="grid-cols-btn w-6 h-6 rounded-md text-[10px] font-black transition-all ${counterGridCols === n ? 'bg-orange-600 text-white shadow' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}">${n}</button>
+              `).join('')}
+            </div>
           </div>
 
-          <!-- Items Grid -->
-          <div class="flex-1 overflow-y-auto grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-3 xl:grid-cols-4 gap-2.5 sm:gap-3 pt-2">
-            ${catItems.map(item => `
-              <button data-counter-item-id="${item.id}" class="counter-product-card bg-slate-50 hover:bg-orange-50 hover:border-orange-300 border border-slate-200 rounded-2xl p-2.5 sm:p-3 text-left transition-all flex flex-col justify-between h-24 sm:h-28 active:scale-95 shadow-sm">
-                <span class="font-bold text-slate-900 text-xs sm:text-sm line-clamp-2 leading-tight">${item.name}</span>
-                <span class="font-extrabold text-orange-600 text-xs sm:text-sm mt-1 sm:mt-2">${Number(item.price).toFixed(2)} €</span>
-              </button>
-            `).join('')}
+          <!-- Main Content Area: Category Tiles Grid (on Home) OR Product Tiles Grid -->
+          <div class="flex-1 min-h-0 overflow-y-auto pt-3 pb-8 sm:pb-12">
+            ${isHome ? `
+              <!-- Category Big Tiles (Home View) -->
+              <div class="space-y-4">
+                <div class="flex items-center justify-between">
+                  <h3 class="text-xs font-extrabold uppercase tracking-wider text-slate-500">${currentLang === 'en' ? 'Categories' : 'Catégories'} (${categories.length})</h3>
+                  <span class="text-xs text-slate-400 font-semibold">${items.length} ${currentLang === 'en' ? 'products' : 'produits'}</span>
+                </div>
+                <div class="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-5 xl:grid-cols-6 gap-2">
+                  ${sortedCategories.map(c => {
+                    const cCount = items.filter(i => i.category_id === c.id).length;
+                    return `
+                      <button data-counter-cat="${c.id}" class="counter-cat-btn group bg-slate-50 hover:bg-orange-50/60 border border-slate-200 hover:border-orange-400 rounded-xl p-2 text-center transition-all active:scale-95 shadow-xs flex flex-col items-center justify-between">
+                        <div class="w-14 h-14 sm:w-16 sm:h-16 mx-auto rounded-lg overflow-hidden bg-white border border-slate-200/80 mb-1.5 flex items-center justify-center shrink-0 shadow-inner">
+                          ${c.image_url ? `
+                            <img src="${escapeHtml(c.image_url)}" alt="${escapeHtml(c.name)}" class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-200">
+                          ` : `
+                            <span class="text-2xl sm:text-3xl text-orange-500">🍽️</span>
+                          `}
+                        </div>
+                        <div class="min-w-0 w-full text-center">
+                          <span class="font-black text-slate-900 text-xs sm:text-sm line-clamp-2 leading-tight block text-center group-hover:text-orange-700">${escapeHtml(c.name)}</span>
+                          <span class="text-[10px] text-slate-500 font-semibold block text-center">${cCount} ${currentLang === 'en' ? 'items' : 'articles'}</span>
+                        </div>
+                      </button>
+                    `;
+                  }).join('')}
+                </div>
+
+                <!-- Also show All Products below categories -->
+                <div class="pt-4 border-t border-slate-100 space-y-3">
+                  <div class="flex items-center justify-between">
+                    <h3 class="text-xs font-extrabold uppercase tracking-wider text-slate-500">${currentLang === 'en' ? 'All Products' : 'Tous les produits'} (${items.length})</h3>
+                  </div>
+                  <div class="grid grid-cols-${counterGridCols} gap-2.5">
+                    ${sortedItems.map(item => renderCounterProductTile(item)).join('')}
+                  </div>
+                </div>
+              </div>
+            ` : `
+              <!-- Filtered Category Products Grid -->
+              <div class="grid grid-cols-${counterGridCols} gap-2.5">
+                ${catItems.length === 0 ? `
+                  <div class="col-span-full py-12 text-center text-slate-400">
+                    <span class="text-3xl block mb-2">🍽️</span>
+                    <p class="text-xs font-bold">${t('no_items_category', currentLang)}</p>
+                  </div>
+                ` : catItems.map(item => renderCounterProductTile(item)).join('')}
+              </div>
+            `}
           </div>
         </div>
 
         <!-- Right (Desktop): Active Ticket Sidebar -->
-        <div class="hidden lg:flex flex-col w-80 xl:w-96 bg-white rounded-3xl p-5 border border-slate-200 shadow-sm min-h-0 shrink-0">
-          <div class="flex justify-between items-center pb-3 border-b border-slate-100">
+        <div class="hidden lg:flex flex-col w-80 xl:w-96 bg-white rounded-3xl p-5 border border-slate-200 shadow-sm min-h-0 max-h-[calc(100vh-6.5rem)] overflow-hidden shrink-0">
+          <div class="flex justify-between items-center pb-3 border-b border-slate-100 shrink-0">
             <div>
               <h3 class="font-black text-slate-900 text-base">${t('counter_ticket_title', currentLang)}</h3>
               <p class="text-[11px] text-slate-400">${t('taken_by', currentLang)} <strong class="text-orange-600">${currentStaff ? currentStaff.name : t('role_cashier', currentLang)}</strong></p>
+              ${counterCustomerName ? `<p class="text-[11px] font-bold text-slate-700 mt-0.5">👤 ${escapeHtml(counterCustomerName)}</p>` : ''}
             </div>
-            ${counterTicket.length > 0 ? `
-              <button id="clear-ticket-btn" class="text-xs text-red-500 hover:text-red-700 font-bold">${t('clear_ticket', currentLang)}</button>
-            ` : ''}
+            <div class="flex flex-col items-end gap-1">
+              ${store.template_id === 1 ? `
+                <label class="flex items-center gap-1 text-xs font-bold text-slate-700">
+                  <span aria-hidden="true">🖨</span>
+                  <select id="receipt-width" aria-label="${currentLang === 'en' ? 'Receipt width' : 'Largeur du ticket'}" class="rounded-md border border-slate-300 bg-white p-1">
+                    <option value="80" ${rollWidth === 80 ? 'selected' : ''}>80 mm</option>
+                    <option value="58" ${rollWidth === 58 ? 'selected' : ''}>58 mm</option>
+                  </select>
+                </label>` : ''}
+              <div class="flex items-center gap-2">
+              <button id="start-order-btn" class="px-2.5 py-1 rounded-lg bg-orange-50 hover:bg-orange-100 text-orange-700 text-[11px] font-bold border border-orange-200">
+                ${counterCustomerName ? (currentLang === 'en' ? 'Change Name' : 'Client') : (currentLang === 'en' ? 'Start Order' : 'Commencer')}
+              </button>
+              ${counterTicket.length > 0 ? `
+                <button id="clear-ticket-btn" class="text-xs text-red-500 hover:text-red-700 font-bold">${t('clear_ticket', currentLang)}</button>
+              ` : ''}
+              </div>
+            </div>
           </div>
 
-          <div class="flex-1 overflow-y-auto py-3 space-y-2">
+          <div id="counter-lines" class="flex-1 min-h-0 overflow-y-auto py-3 space-y-2">
             ${counterTicket.length === 0 ? `
               <div class="h-full flex flex-col items-center justify-center text-center text-slate-400 p-4">
                 <span class="text-3xl mb-2">🛒</span>
@@ -668,10 +1370,9 @@ export function renderPosView(container, store, categories, items) {
             ` : counterTicket.map((line, idx) => `
               <div class="p-2.5 rounded-xl bg-slate-50 border border-slate-100 flex items-center justify-between text-xs">
                 <div class="flex-1 pr-2">
-                  <div class="font-bold text-slate-900">${line.name}</div>
-                  <div class="text-[10px] text-slate-500">
-                    ${line.selected_size ? `Taille: ${line.selected_size}` : ''}
-                    ${line.selected_sauce ? `• ${line.selected_sauce}` : ''}
+                  <div class="font-bold text-slate-900">${line.quantity}x ${escapeHtml(line.name)}</div>
+                  <div class="text-[10px] text-slate-500 space-y-0.5 mt-0.5">
+                    ${formatLineOptionsHtml(line)}
                   </div>
                 </div>
                 <div class="flex items-center space-x-2">
@@ -682,20 +1383,57 @@ export function renderPosView(container, store, categories, items) {
             `).join('')}
           </div>
 
-          <div class="pt-3 border-t border-slate-100 space-y-3">
+          <div class="pt-3 border-t border-slate-100 space-y-2.5">
+            <!-- Discount Bar -->
+            <div class="flex items-center justify-between gap-2 bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-2">
+              <button type="button" id="counter-discount-btn" ${counterTicket.length === 0 ? 'disabled' : ''} class="text-xs font-bold text-slate-700 hover:text-orange-600 disabled:opacity-40 flex items-center gap-1.5 min-w-0 truncate">
+                <span>🏷️</span>
+                <span class="truncate">${activeTicketDiscount ? escapeHtml(formatDiscountLabel(activeTicketDiscount)) : (currentLang === 'en' ? 'Add discount' : 'Ajouter remise')}</span>
+              </button>
+              ${activeTicketDiscount ? `
+                <button type="button" id="clear-ticket-discount-btn" class="text-[11px] font-bold text-red-500 hover:text-red-700 px-1 shrink-0">✕</button>
+              ` : `
+                <button type="button" id="manage-discounts-inline-btn" class="text-[10px] font-bold text-orange-600 hover:underline shrink-0">${currentLang === 'en' ? 'Manage' : 'Gérer'}</button>
+              `}
+            </div>
+
+            ${discountAmount > 0 ? `
+              <div class="space-y-1 text-xs">
+                <div class="flex justify-between text-slate-500">
+                  <span>${t('subtotal_label', currentLang)}</span>
+                  <span class="font-semibold">${subtotal.toFixed(2)} €</span>
+                </div>
+                <div class="flex justify-between text-emerald-600 font-bold">
+                  <span>${escapeHtml(formatDiscountLabel(activeTicketDiscount))}</span>
+                  <span>-${discountAmount.toFixed(2)} €</span>
+                </div>
+              </div>
+            ` : ''}
+
             <div class="flex justify-between items-center">
               <span class="font-bold text-slate-600 text-sm">${t('total_to_pay', currentLang)}</span>
               <span class="text-2xl font-black text-slate-900">${total.toFixed(2)} €</span>
             </div>
 
             <div class="grid grid-cols-2 gap-2">
-              <button id="quick-pay-cash" ${counterTicket.length === 0 ? 'disabled' : ''} class="bg-slate-900 hover:bg-black disabled:opacity-40 text-white font-bold py-3 rounded-xl text-xs flex items-center justify-center space-x-1.5 transition-transform active:scale-95">
+              <button id="quick-pay-cash" ${counterTicket.length === 0 ? 'disabled' : ''} class="${counterSelectedMethod === 'cash' ? 'bg-orange-50 text-orange-700 border-2 border-orange-500 ring-2 ring-orange-500/30' : 'bg-slate-900 hover:bg-black text-white'} disabled:opacity-40 font-bold py-3 rounded-xl text-xs flex items-center justify-center space-x-1.5 transition-transform active:scale-95">
                 <span>💵 ${t('pay_cash', currentLang)}</span>
               </button>
-              <button id="quick-pay-card" ${counterTicket.length === 0 ? 'disabled' : ''} class="bg-orange-600 hover:bg-orange-700 disabled:opacity-40 text-white font-bold py-3 rounded-xl text-xs flex items-center justify-center space-x-1.5 transition-transform active:scale-95 shadow-lg shadow-orange-600/20">
+              <button id="quick-pay-card" ${counterTicket.length === 0 ? 'disabled' : ''} class="${counterSelectedMethod === 'card' ? 'bg-orange-50 text-orange-700 border-2 border-orange-500 ring-2 ring-orange-500/30' : 'bg-slate-900 hover:bg-black text-white'} disabled:opacity-40 font-bold py-3 rounded-xl text-xs flex items-center justify-center space-x-1.5 transition-transform active:scale-95">
                 <span>💳 ${t('pay_card', currentLang)}</span>
               </button>
             </div>
+
+            ${counterSelectedMethod && counterTicket.length > 0 ? `
+              <div class="grid grid-cols-1 gap-2 pt-1">
+                <button id="quick-pay-complete" class="w-full bg-slate-900 hover:bg-black text-white font-bold py-3 rounded-xl text-xs transition-transform active:scale-95 shadow">
+                  ${currentLang === 'en' ? 'Complete' : 'Terminer'}
+                </button>
+                <button id="quick-pay-complete-print" class="w-full bg-orange-600 hover:bg-orange-700 text-white font-bold py-3 rounded-xl text-xs transition-transform active:scale-95 shadow-lg shadow-orange-600/20">
+                  🖨️ ${currentLang === 'en' ? 'Complete & Print' : 'Terminer & Imprimer'}
+                </button>
+              </div>
+            ` : ''}
           </div>
         </div>
 
@@ -731,7 +1469,9 @@ export function renderPosView(container, store, categories, items) {
     let modal = document.getElementById('mobile-ticket-drawer');
     if (modal) modal.remove();
 
-    const total = counterTicket.reduce((sum, line) => sum + (line.unit_price * line.quantity), 0);
+    const subtotal = counterTicket.reduce((sum, line) => sum + (line.unit_price * line.quantity), 0);
+    const discountAmount = calculateDiscountAmount(subtotal, activeTicketDiscount);
+    const total = Math.max(0, subtotal - discountAmount);
 
     modal = document.createElement('div');
     modal.id = 'mobile-ticket-drawer';
@@ -752,7 +1492,7 @@ export function renderPosView(container, store, categories, items) {
           </div>
         </div>
 
-        <div class="flex-1 overflow-y-auto py-3 space-y-2">
+        <div id="drawer-lines" class="flex-1 min-h-0 overflow-y-auto py-3 space-y-2">
           ${counterTicket.length === 0 ? `
             <div class="h-40 flex flex-col items-center justify-center text-center text-slate-400 p-4">
               <span class="text-3xl mb-2">🛒</span>
@@ -761,10 +1501,9 @@ export function renderPosView(container, store, categories, items) {
           ` : counterTicket.map((line, idx) => `
             <div class="p-2.5 rounded-xl bg-slate-50 border border-slate-100 flex items-center justify-between text-xs">
               <div class="flex-1 pr-2">
-                <div class="font-bold text-slate-900">${line.name}</div>
-                <div class="text-[10px] text-slate-500">
-                  ${line.selected_size ? `Taille: ${line.selected_size}` : ''}
-                  ${line.selected_sauce ? `• ${line.selected_sauce}` : ''}
+                <div class="font-bold text-slate-900">${line.quantity}x ${escapeHtml(line.name)}</div>
+                <div class="text-[10px] text-slate-500 space-y-0.5 mt-0.5">
+                  ${formatLineOptionsHtml(line)}
                 </div>
               </div>
               <div class="flex items-center space-x-2">
@@ -775,30 +1514,69 @@ export function renderPosView(container, store, categories, items) {
           `).join('')}
         </div>
 
-        <div class="pt-3 border-t border-slate-100 space-y-3 shrink-0">
+        <div class="pt-3 border-t border-slate-100 space-y-2.5 shrink-0">
+          <div class="flex items-center justify-between gap-2 bg-slate-50 border border-slate-200 rounded-xl px-3 py-2">
+            <button type="button" id="drawer-discount-btn" ${counterTicket.length === 0 ? 'disabled' : ''} class="text-xs font-bold text-slate-700 hover:text-orange-600 disabled:opacity-40 flex items-center gap-1.5 min-w-0 truncate">
+              <span>🏷️</span>
+              <span class="truncate">${activeTicketDiscount ? escapeHtml(formatDiscountLabel(activeTicketDiscount)) : (currentLang === 'en' ? 'Add discount' : 'Ajouter remise')}</span>
+            </button>
+            ${activeTicketDiscount ? `<button type="button" id="drawer-clear-disc-btn" class="text-xs font-bold text-red-500">✕</button>` : ''}
+          </div>
+          ${discountAmount > 0 ? `
+            <div class="flex justify-between text-xs text-emerald-600 font-bold">
+              <span>${escapeHtml(formatDiscountLabel(activeTicketDiscount))}</span>
+              <span>-${discountAmount.toFixed(2)} €</span>
+            </div>
+          ` : ''}
           <div class="flex justify-between items-center">
             <span class="font-bold text-slate-600 text-sm">${t('total_to_pay', currentLang)}</span>
             <span class="text-2xl font-black text-slate-900">${total.toFixed(2)} €</span>
           </div>
 
           <div class="grid grid-cols-2 gap-2">
-            <button id="drawer-pay-cash" ${counterTicket.length === 0 ? 'disabled' : ''} class="bg-slate-900 hover:bg-black disabled:opacity-40 text-white font-bold py-3.5 rounded-xl text-xs flex items-center justify-center space-x-1.5 transition-transform active:scale-95">
+            <button id="drawer-pay-cash" ${counterTicket.length === 0 ? 'disabled' : ''} class="${counterSelectedMethod === 'cash' ? 'bg-orange-50 text-orange-700 border-2 border-orange-500 ring-2 ring-orange-500/30' : 'bg-slate-900 hover:bg-black text-white'} disabled:opacity-40 font-bold py-3.5 rounded-xl text-xs flex items-center justify-center space-x-1.5 transition-transform active:scale-95">
               <span>💵 ${t('pay_cash', currentLang)}</span>
             </button>
-            <button id="drawer-pay-card" ${counterTicket.length === 0 ? 'disabled' : ''} class="bg-orange-600 hover:bg-orange-700 disabled:opacity-40 text-white font-bold py-3.5 rounded-xl text-xs flex items-center justify-center space-x-1.5 transition-transform active:scale-95 shadow-lg shadow-orange-600/20">
+            <button id="drawer-pay-card" ${counterTicket.length === 0 ? 'disabled' : ''} class="${counterSelectedMethod === 'card' ? 'bg-orange-50 text-orange-700 border-2 border-orange-500 ring-2 ring-orange-500/30' : 'bg-slate-900 hover:bg-black text-white'} disabled:opacity-40 font-bold py-3.5 rounded-xl text-xs flex items-center justify-center space-x-1.5 transition-transform active:scale-95">
               <span>💳 ${t('pay_card', currentLang)}</span>
             </button>
           </div>
+
+          ${counterSelectedMethod && counterTicket.length > 0 ? `
+            <div class="grid grid-cols-1 gap-2 pt-1">
+              <button id="drawer-pay-complete" class="w-full bg-slate-900 hover:bg-black text-white font-bold py-3.5 rounded-xl text-xs transition-transform active:scale-95 shadow">
+                ${currentLang === 'en' ? 'Complete' : 'Terminer'}
+              </button>
+              <button id="drawer-pay-complete-print" class="w-full bg-orange-600 hover:bg-orange-700 text-white font-bold py-3.5 rounded-xl text-xs transition-transform active:scale-95 shadow-lg shadow-orange-600/20">
+                🖨️ ${currentLang === 'en' ? 'Complete & Print' : 'Terminer & Imprimer'}
+              </button>
+            </div>
+          ` : ''}
         </div>
       </div>
     `;
 
     document.body.appendChild(modal);
 
+    const drawerLines = modal.querySelector('#drawer-lines');
+    drawerLines.scrollTop = drawerLines.scrollHeight;
     modal.querySelector('#drawer-close-ticket-btn')?.addEventListener('click', () => modal.remove());
     modal.querySelector('#drawer-clear-ticket-btn')?.addEventListener('click', () => {
       counterTicket = [];
+      activeTicketDiscount = null;
       modal.remove();
+      renderPosScreen();
+    });
+
+    modal.querySelector('#drawer-discount-btn')?.addEventListener('click', () => {
+      modal.remove();
+      openTicketDiscountPickerModal();
+    });
+
+    modal.querySelector('#drawer-clear-disc-btn')?.addEventListener('click', () => {
+      activeTicketDiscount = null;
+      modal.remove();
+      openMobileTicketDrawer();
       renderPosScreen();
     });
 
@@ -813,20 +1591,66 @@ export function renderPosView(container, store, categories, items) {
     });
 
     modal.querySelector('#drawer-pay-cash')?.addEventListener('click', () => {
+      counterSelectedMethod = 'cash';
       modal.remove();
-      completeCounterSale('cash');
+      openMobileTicketDrawer();
+      renderPosScreen();
     });
 
     modal.querySelector('#drawer-pay-card')?.addEventListener('click', () => {
+      counterSelectedMethod = 'card';
       modal.remove();
-      completeCounterSale('card');
+      openMobileTicketDrawer();
+      renderPosScreen();
+    });
+
+    modal.querySelector('#drawer-pay-complete')?.addEventListener('click', () => {
+      modal.remove();
+      completeCounterSale(counterSelectedMethod, false);
+    });
+
+    modal.querySelector('#drawer-pay-complete-print')?.addEventListener('click', () => {
+      modal.remove();
+      completeCounterSale(counterSelectedMethod, true);
     });
   }
 
   function bindCounterPosEvents() {
+    container.querySelector('#receipt-width')?.addEventListener('change', event => {
+      rollWidth = event.target.value === '58' ? 58 : 80;
+      localStorage.setItem('rf_receipt_mm', String(rollWidth));
+    });
+    container.querySelector('#toggle-cat-slider-btn')?.addEventListener('click', () => {
+      isCatSliderOpen = !isCatSliderOpen;
+      renderPosScreen();
+    });
+
+    container.querySelector('#toggle-ask-name-btn')?.addEventListener('click', () => {
+      askCustomerName = !askCustomerName;
+      localStorage.setItem('rf_ask_customer_name', String(askCustomerName));
+      renderPosScreen();
+    });
+
+    container.querySelectorAll('.grid-cols-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        counterGridCols = Number(btn.getAttribute('data-grid-cols')) || 5;
+        renderPosScreen();
+      });
+    });
+
+    container.querySelector('#start-order-btn')?.addEventListener('click', () => {
+      const name = prompt(currentLang === 'en' ? 'Enter customer name:' : 'Nom du client :', counterCustomerName || '');
+      if (name !== null) {
+        counterCustomerName = name.trim();
+        renderPosScreen();
+      }
+    });
+
     container.querySelectorAll('.counter-cat-btn').forEach(btn => {
       btn.addEventListener('click', () => {
-        counterSelectedCat = btn.getAttribute('data-counter-cat');
+        const catVal = btn.getAttribute('data-counter-cat');
+        counterSelectedCat = catVal || null;
+        isCatSliderOpen = false;
         renderPosScreen();
       });
     });
@@ -837,18 +1661,37 @@ export function renderPosView(container, store, categories, items) {
         const item = items.find(i => i.id === itemId);
         if (!item) return;
 
+        if (askCustomerName && counterTicket.length === 0 && !counterCustomerName) {
+          const name = prompt(currentLang === 'en' ? 'Customer name or reference:' : 'Nom du client ou référence :', '');
+          if (name === null) return;
+          counterCustomerName = name.trim() || 'Comptoir';
+        }
+
+        const itemSteps = getItemSteps(item);
+        const hasMultipleSizes = item.sizes && item.sizes.length > 1;
+        const hasSecondary = item.secondary_variation && Array.isArray(item.secondary_variation.options) && item.secondary_variation.options.length > 0;
+        if (hasMultipleSizes || hasSecondary || itemSteps.length > 0) {
+          openCounterItemCustomizer(item);
+          return;
+        }
+
+        const singleSize = item.sizes && item.sizes.length === 1 ? item.sizes[0] : null;
         const line = {
           item_id: item.id,
           name: item.name,
-          selected_size: item.sizes && item.sizes.length > 0 ? item.sizes[0].name : null,
-          selected_sauce: item.base_sauces && item.base_sauces.length > 0 ? item.base_sauces[0] : null,
+          selected_size: singleSize ? singleSize.name : null,
+          selected_secondary: null,
+          selected_secondary_title: null,
+          selected_sauce: null,
           selected_extras: [],
+          selected_options: [],
           quantity: 1,
-          unit_price: item.sizes && item.sizes.length > 0 ? Number(item.sizes[0].price) : Number(item.price)
+          unit_price: singleSize ? Number(singleSize.price) : Number(item.price),
+          notes: null
         };
 
         counterTicket.push(line);
-        renderPosScreen();
+        renderPosScreen({ revealLatest: true });
       });
     });
 
@@ -862,15 +1705,33 @@ export function renderPosView(container, store, categories, items) {
 
     container.querySelector('#clear-ticket-btn')?.addEventListener('click', () => {
       counterTicket = [];
+      activeTicketDiscount = null;
       renderPosScreen();
     });
 
+    container.querySelector('#counter-discount-btn')?.addEventListener('click', openTicketDiscountPickerModal);
+    container.querySelector('#clear-ticket-discount-btn')?.addEventListener('click', () => {
+      activeTicketDiscount = null;
+      renderPosScreen();
+    });
+    container.querySelector('#manage-discounts-inline-btn')?.addEventListener('click', openDiscountsModal);
+
     container.querySelector('#quick-pay-cash')?.addEventListener('click', () => {
-      completeCounterSale('cash');
+      counterSelectedMethod = 'cash';
+      renderPosScreen();
     });
 
     container.querySelector('#quick-pay-card')?.addEventListener('click', () => {
-      completeCounterSale('card');
+      counterSelectedMethod = 'card';
+      renderPosScreen();
+    });
+
+    container.querySelector('#quick-pay-complete')?.addEventListener('click', () => {
+      completeCounterSale(counterSelectedMethod, false);
+    });
+
+    container.querySelector('#quick-pay-complete-print')?.addEventListener('click', () => {
+      completeCounterSale(counterSelectedMethod, true);
     });
 
     // Mobile Ticket Triggers
@@ -880,25 +1741,361 @@ export function renderPosView(container, store, categories, items) {
     container.querySelector('#mobile-quick-pay-card')?.addEventListener('click', () => completeCounterSale('card'));
   }
 
-  async function completeCounterSale(paymentMethod) {
-    if (counterTicket.length === 0) return;
+  function openTicketDiscountPickerModal() {
+    const subtotal = counterTicket.reduce((sum, line) => sum + (line.unit_price * line.quantity), 0);
+    const modal = document.createElement('div');
+    modal.className = 'fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/60 backdrop-blur-sm p-0 sm:p-4 animate-fade-in';
+    modal.innerHTML = `
+      <div class="bg-white w-full max-w-sm rounded-t-3xl sm:rounded-3xl p-5 sm:p-6 shadow-2xl space-y-4 safe-bottom">
+        <div class="w-10 h-1 bg-slate-300 rounded-full mx-auto mb-1 sm:hidden shrink-0"></div>
+        <div class="flex justify-between items-center pb-2 border-b border-slate-100">
+          <h3 class="text-base font-black text-slate-900">🏷️ ${t('discount_apply', currentLang)}</h3>
+          <button type="button" id="close-pick-disc" class="p-1 text-slate-400 hover:text-slate-600">✕</button>
+        </div>
 
-    const total = counterTicket.reduce((sum, line) => sum + (line.unit_price * line.quantity), 0);
+        ${discountsList.length > 0 ? `
+          <div class="space-y-2 max-h-56 overflow-y-auto">
+            ${discountsList.map(d => {
+              const previewAmt = calculateDiscountAmount(subtotal, d);
+              const isSelected = activeTicketDiscount && activeTicketDiscount.id === d.id;
+              return `
+                <button type="button" data-pick-disc="${d.id}" class="w-full p-3 rounded-2xl border text-left flex items-center justify-between transition-all ${isSelected ? 'border-emerald-500 bg-emerald-50 ring-2 ring-emerald-500/20' : 'border-slate-200 hover:border-orange-300'}">
+                  <div>
+                    <div class="font-bold text-slate-900 text-xs sm:text-sm">${escapeHtml(d.name)}</div>
+                    <div class="text-[11px] text-slate-500">${d.discount_type === 'percentage' ? `${Number(d.value)}%` : `${Number(d.value).toFixed(2)} €`}</div>
+                  </div>
+                  <span class="font-extrabold text-emerald-600 text-xs">-${previewAmt.toFixed(2)} €</span>
+                </button>
+              `;
+            }).join('')}
+          </div>
+        ` : `
+          <p class="text-xs text-slate-400 text-center py-2">${t('discount_empty', currentLang)}</p>
+        `}
+
+        <!-- Custom on-the-fly discount -->
+        <div class="pt-3 border-t border-slate-100 space-y-2">
+          <label class="block text-xs font-bold text-slate-700">${t('discount_custom', currentLang)}</label>
+          <div class="flex gap-2">
+            <input type="text" id="pick-custom-name" placeholder="${currentLang === 'en' ? 'Label (optional)' : 'Libellé (optionnel)'}" class="flex-1 min-w-0 px-2.5 py-2 rounded-xl border border-slate-200 text-xs">
+            <input type="number" step="0.5" min="0" id="pick-custom-val" placeholder="10" class="w-20 px-2.5 py-2 rounded-xl border border-slate-200 text-xs font-bold text-right">
+            <select id="pick-custom-type" class="px-2.5 py-2 rounded-xl border border-slate-200 text-xs font-bold bg-white">
+              <option value="percentage">%</option>
+              <option value="fixed">€</option>
+            </select>
+          </div>
+          <button type="button" id="apply-pick-custom" class="w-full py-2.5 bg-slate-900 hover:bg-black text-white text-xs font-bold rounded-xl">
+            ${currentLang === 'en' ? 'Apply custom discount' : 'Appliquer la remise'}
+          </button>
+        </div>
+
+        <div class="flex items-center justify-between pt-2 border-t border-slate-100">
+          <button type="button" id="open-mgr-disc-from-pick" class="text-xs font-bold text-orange-600 hover:underline">
+            ⚙️ ${currentLang === 'en' ? 'Manage discount types' : 'Gérer les remises'}
+          </button>
+          ${activeTicketDiscount ? `
+            <button type="button" id="remove-pick-disc" class="text-xs font-bold text-red-500 hover:underline">${t('discount_none', currentLang)}</button>
+          ` : ''}
+        </div>
+      </div>
+    `;
+
+    modal.addEventListener('click', (e) => { if (e.target === modal) modal.remove(); });
+    document.body.appendChild(modal);
+
+    modal.querySelector('#close-pick-disc')?.addEventListener('click', () => modal.remove());
+    modal.querySelectorAll('[data-pick-disc]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const d = discountsList.find(x => x.id === btn.getAttribute('data-pick-disc'));
+        if (d) {
+          activeTicketDiscount = { id: d.id, name: d.name, discount_type: d.discount_type, value: Number(d.value) };
+          modal.remove();
+          renderPosScreen();
+        }
+      });
+    });
+
+    modal.querySelector('#apply-pick-custom')?.addEventListener('click', () => {
+      const val = parseFloat(modal.querySelector('#pick-custom-val').value);
+      const dtype = modal.querySelector('#pick-custom-type').value;
+      const customName = modal.querySelector('#pick-custom-name').value.trim();
+      if (isNaN(val) || val <= 0) return alert(currentLang === 'en' ? 'Please enter a valid discount value.' : 'Veuillez entrer une valeur de remise valide.');
+      activeTicketDiscount = {
+        name: customName || t('discount_apply', currentLang),
+        discount_type: dtype,
+        value: val
+      };
+      modal.remove();
+      renderPosScreen();
+    });
+
+    modal.querySelector('#remove-pick-disc')?.addEventListener('click', () => {
+      activeTicketDiscount = null;
+      modal.remove();
+      renderPosScreen();
+    });
+
+    modal.querySelector('#open-mgr-disc-from-pick')?.addEventListener('click', () => {
+      modal.remove();
+      openDiscountsModal();
+    });
+  }
+
+  function openCounterItemCustomizer(item) {
+    const steps = getItemSteps(item);
+    let selectedSize = item.sizes && item.sizes.length > 0 ? item.sizes[0] : null;
+    const secVar = item.secondary_variation;
+    const hasSecondary = secVar && Array.isArray(secVar.options) && secVar.options.length > 0;
+    let selectedSecondary = hasSecondary ? secVar.options[0] : null;
+    const selectedStepChoices = {};
+    steps.forEach((step, idx) => {
+      if ((step.required || step.id === 'legacy_sauce') && step.type === 'single' && step.options && step.options.length > 0) {
+        const firstOpt = step.options[0];
+        selectedStepChoices[idx] = [{ name: firstOpt.name, price: Number(firstOpt.price || 0), include_free: firstOpt.include_free !== false }];
+      } else {
+        selectedStepChoices[idx] = [];
+      }
+    });
+    let qty = 1;
+    let note = '';
+
+    const modal = document.createElement('div');
+    modal.className = 'fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/60 backdrop-blur-sm p-0 sm:p-4 animate-fade-in';
+
+    function calcUnit() {
+      const base = selectedSize ? Number(selectedSize.price) : Number(item.price);
+      const sec = selectedSecondary ? Number(selectedSecondary.price || 0) : 0;
+      let extras = 0;
+      steps.forEach((step, idx) => {
+        extras += calculateStepCost(step, selectedStepChoices[idx] || []);
+      });
+      return base + sec + extras;
+    }
+
+    function draw() {
+      const previousTiles = tileState(modal);
+      const unit = calcUnit();
+      const hasSizes = item.sizes && item.sizes.length > 0;
+      const sizeCols = hasSizes ? (item.sizes.length === 1 ? 'grid-cols-1' : item.sizes.length === 2 ? 'grid-cols-2' : 'grid-cols-2 sm:grid-cols-3') : 'grid-cols-1';
+      const secCols = hasSecondary ? (secVar.options.length === 1 ? 'grid-cols-1' : secVar.options.length === 2 ? 'grid-cols-2' : 'grid-cols-2 sm:grid-cols-3') : 'grid-cols-1';
+
+      modal.innerHTML = `
+        <div class="bg-white w-full max-w-lg rounded-t-3xl sm:rounded-3xl max-h-[90vh] flex flex-col overflow-hidden shadow-2xl safe-bottom">
+          <div class="w-10 h-1 bg-slate-300 rounded-full mx-auto mt-2.5 mb-1 sm:hidden shrink-0"></div>
+          <div class="p-4 border-b border-slate-100 flex items-center justify-between bg-slate-50">
+            <div class="flex items-center gap-3 min-w-0">
+              ${item.image_url ? `
+                <img src="${escapeHtml(item.image_url)}" alt="${escapeHtml(item.name)}" class="w-12 h-12 rounded-xl object-cover shrink-0 border border-slate-200 shadow-sm">
+              ` : ''}
+              <div class="min-w-0">
+                <h3 class="text-base sm:text-lg font-black text-slate-900 truncate">${escapeHtml(item.name)}</h3>
+                <p class="text-xs text-slate-500">${currentLang === 'en' ? 'Customize item for counter ticket' : 'Personnaliser pour le ticket comptoir'}</p>
+              </div>
+            </div>
+            <button type="button" id="pos-cust-close" class="p-2 text-slate-400 hover:text-slate-700 bg-white rounded-full border border-slate-200 shrink-0">✕</button>
+          </div>
+
+          <div data-options-body class="p-4 sm:p-5 overflow-y-auto space-y-3 flex-1 text-sm">
+            ${hasSizes ? `
+              ${variantTile('size',currentLang==='en'?'Size':'Format',selectedSize?[selectedSize]:[], '',0,null,escapeHtml)}
+                <div class="grid ${sizeCols} gap-2">
+                  ${catalogEntriesByName(item.sizes).map(([idx, s]) => `
+                    <button type="button" data-pos-size="${idx}" class="p-2.5 rounded-xl border text-left transition-all ${selectedSize?.name === s.name ? 'border-orange-500 bg-orange-50 ring-2 ring-orange-500/20' : 'border-slate-200 hover:border-slate-300'}">
+                      <div class="font-bold text-slate-900 text-xs sm:text-sm">${escapeHtml(s.name)}</div>
+                      <div class="text-xs font-extrabold text-orange-600 mt-0.5">${Number(s.price).toFixed(2)} €</div>
+                    </button>
+                  `).join('')}
+                </div>
+              </div></details>
+            ` : ''}
+
+            ${hasSecondary ? `
+              ${variantTile('secondary',secVar.title || 'Options',selectedSecondary?[selectedSecondary]:[], '',Number(selectedSecondary?.price||0),null,escapeHtml)}
+                <div class="grid ${secCols} gap-2">
+                  ${catalogEntriesByName(secVar.options).map(([idx, opt]) => {
+                    const p = Number(opt.price || 0);
+                    return `
+                      <button type="button" data-pos-sec="${idx}" class="p-2.5 rounded-xl border text-left transition-all ${selectedSecondary?.name === opt.name ? 'border-orange-500 bg-orange-50 ring-2 ring-orange-500/20' : 'border-slate-200 hover:border-slate-300'}">
+                        <div class="font-bold text-slate-900 text-xs sm:text-sm">${escapeHtml(opt.name)}</div>
+                        <div class="text-xs font-extrabold mt-0.5 ${p > 0 ? 'text-orange-600' : 'text-emerald-600'}">${p > 0 ? `+${p.toFixed(2)} €` : (currentLang === 'en' ? 'Included' : 'Inclus')}</div>
+                      </button>
+                    `;
+                  }).join('')}
+                </div>
+              </div></details>
+            ` : ''}
+
+            ${steps.map((step,sIdx) => {
+              const picks = selectedStepChoices[sIdx] || [];
+              const isSingle = step.type === 'single';
+              const freeCount = Math.max(0, Number(step.free_count || 0));
+              const freePicksCount = picks.filter(p => p.include_free !== false).length;
+              const freeRemaining = Math.max(0, freeCount - freePicksCount);
+              const stepCost = calculateStepCost(step, picks);
+              const freePicks = picks.filter(pick => pick.include_free !== false).slice(0, freeCount);
+              return `
+                ${variantTile(sIdx, step.title, picks,
+                    [step.required ? (currentLang==='en'?'Required':'Obligatoire') : (currentLang==='en'?'Optional':'Facultatif'),
+                     freeCount ? freeCount + (currentLang==='en'?' free':' inclus') : step.options.length + (currentLang==='en'?' choices':' choix')].join(' · '),
+                    stepCost,step.image_url || step.options.find(o=>o.image_url)?.image_url,escapeHtml)}
+                  ${freeCount > 0 ? `
+                    <div class="mb-2 text-[11px] font-semibold flex items-center justify-between px-2.5 py-1 rounded-lg ${stepCost > 0 ? 'bg-orange-50 text-orange-800 border border-orange-200' : 'bg-emerald-50 text-emerald-800 border border-emerald-200'}">
+                      <span>
+                        ${currentLang === 'en' ? `${freeCount} free included (extra priced per item)` : `${freeCount} gratuit${freeCount > 1 ? 's' : ''} inclus (suppl. au tarif de l'option)`}
+                      </span>
+                      ${picks.length > 0 ? `<span>${stepCost > 0 ? `+${stepCost.toFixed(2)} €` : `${Math.min(freePicksCount, freeCount)}/${freeCount} gratuit`}</span>` : ''}
+                    </div>
+                  ` : ''}
+                  <div class="grid grid-cols-2 gap-2">
+                    ${catalogEntriesByName(step.options || []).map(([oIdx, opt]) => {
+                      const active = picks.some(p => p.name === opt.name);
+                      const pPrice = Number(opt.price || 0);
+                      const isFreeEligible = opt.include_free !== false && freeCount > 0;
+                      const coveredByFree = freePicks.some(pick => pick.name === opt.name);
+                      const showAsFree = isFreeEligible && (isSingle || coveredByFree || (!active && freeRemaining > 0));
+                      const badgeText = showAsFree
+                        ? (currentLang === 'en' ? 'Free' : 'Gratuit')
+                        : (pPrice > 0 ? `+${pPrice.toFixed(2)}€` : (currentLang === 'en' ? 'Incl.' : 'Inclus'));
+                      return `
+                        <button type="button" data-pos-step="${sIdx}" data-pos-opt="${oIdx}" class="p-2.5 rounded-xl border text-left transition-all flex items-center justify-between gap-1.5 ${active ? 'border-orange-500 bg-orange-50 text-orange-950 ring-2 ring-orange-500/20' : 'border-slate-200 text-slate-700 hover:border-slate-300'}">
+                          ${variantImage(opt.image_url,32)}<span class="font-semibold text-xs flex-1 break-words">${escapeHtml(opt.name)}</span>
+                          <span class="text-[11px] font-bold shrink-0 ${showAsFree ? 'text-emerald-600' : pPrice > 0 ? 'text-orange-600' : 'text-slate-400'}">${badgeText}</span>
+                        </button>
+                      `;
+                    }).join('')}
+                  </div>
+              </div></details>
+              `;
+            }).join('')}
+
+            <div>
+              <input type="text" id="pos-cust-note" value="${escapeHtml(note)}" placeholder="${t('kitchen_note', currentLang)}" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-xs focus:ring-2 focus:ring-orange-500">
+            </div>
+          </div>
+
+          <div class="p-4 border-t border-slate-100 bg-slate-50 flex items-center gap-3">
+            <div class="flex items-center border border-slate-200 rounded-xl bg-white overflow-hidden">
+              <button type="button" id="pos-cust-minus" class="px-3 py-2 font-bold text-slate-600 hover:bg-slate-100">-</button>
+              <span class="px-3 font-bold text-slate-900 text-sm">${qty}</span>
+              <button type="button" id="pos-cust-plus" class="px-3 py-2 font-bold text-slate-600 hover:bg-slate-100">+</button>
+            </div>
+            <button type="button" id="pos-cust-add" class="flex-1 bg-orange-600 hover:bg-orange-700 text-white font-bold py-3 px-4 rounded-xl shadow-lg flex items-center justify-between text-xs sm:text-sm">
+              <span>${t('add_to_ticket', currentLang)}</span>
+              <span>${(unit * qty).toFixed(2)} €</span>
+            </button>
+          </div>
+        </div>
+      `;
+
+      mountTiles(modal, previousTiles);
+      modal.querySelector('#pos-cust-close').addEventListener('click', () => modal.remove());
+      modal.querySelectorAll('[data-pos-size]').forEach(b => {
+        b.addEventListener('click', () => {
+          selectedSize = item.sizes[Number(b.getAttribute('data-pos-size'))];
+          draw();
+        });
+      });
+      modal.querySelectorAll('[data-pos-sec]').forEach(b => {
+        b.addEventListener('click', () => {
+          selectedSecondary = secVar.options[Number(b.getAttribute('data-pos-sec'))];
+          draw();
+        });
+      });
+      modal.querySelectorAll('[data-pos-step]').forEach(b => {
+        b.addEventListener('click', () => {
+          const sIdx = Number(b.getAttribute('data-pos-step'));
+          const oIdx = Number(b.getAttribute('data-pos-opt'));
+          const step = steps[sIdx];
+          const opt = step?.options?.[oIdx];
+          if (!opt) return;
+          const current = selectedStepChoices[sIdx] || [];
+          const exists = current.some(p => p.name === opt.name);
+          const pickObj = { name: opt.name, price: Number(opt.price || 0), include_free: opt.include_free !== false };
+          if (step.type === 'single') {
+            selectedStepChoices[sIdx] = (exists && !step.required) ? [] : [pickObj];
+          } else {
+            selectedStepChoices[sIdx] = exists
+              ? current.filter(p => p.name !== opt.name)
+              : [...current, pickObj];
+          }
+          draw();
+        });
+      });
+      modal.querySelector('#pos-cust-note').addEventListener('input', (e) => { note = e.target.value; });
+      modal.querySelector('#pos-cust-minus').addEventListener('click', () => { if (qty > 1) { qty--; draw(); } });
+      modal.querySelector('#pos-cust-plus').addEventListener('click', () => { qty++; draw(); });
+      modal.querySelector('#pos-cust-add').addEventListener('click', () => {
+        for (let i = 0; i < steps.length; i++) {
+          if (steps[i].required && (!selectedStepChoices[i] || selectedStepChoices[i].length === 0)) {
+            const missing = modal.querySelector('[data-tile="'+i+'"]');
+            if (missing) missing.open = true;
+            alert(currentLang === 'en' ? `Please select "${steps[i].title}".` : `Veuillez choisir "${steps[i].title}".`);
+            return;
+          }
+        }
+        const selectedOptions = [];
+        let legacySauce = null;
+        const legacyExtras = [];
+        steps.forEach((step, idx) => {
+          const picks = selectedStepChoices[idx] || [];
+          if (picks.length > 0) {
+            const stepCost = calculateStepCost(step, picks);
+            selectedOptions.push({ step: step.title, choices: picks, extra_surcharge: stepCost });
+            if (step.id === 'legacy_sauce') legacySauce = picks[0].name;
+            if (step.id === 'legacy_extras') picks.forEach(p => legacyExtras.push(p));
+          }
+        });
+        counterTicket.push({
+          item_id: item.id,
+          name: item.name,
+          selected_size: selectedSize ? selectedSize.name : null,
+          selected_secondary: selectedSecondary ? selectedSecondary.name : null,
+          selected_secondary_title: hasSecondary ? (secVar.title || 'Formule') : null,
+          selected_sauce: legacySauce,
+          selected_extras: legacyExtras,
+          selected_options: selectedOptions,
+          quantity: qty,
+          unit_price: calcUnit(),
+          notes: note.trim() || null
+        });
+        modal.remove();
+        renderPosScreen({ revealLatest: true });
+      });
+    }
+
+    modal.addEventListener('click', (e) => { if (e.target === modal) modal.remove(); });
+    document.body.appendChild(modal);
+    draw();
+  }
+
+  async function completeCounterSale(paymentMethod, shouldPrint = false) {
+    if (counterTicket.length === 0 || isSubmittingSale) return;
+    isSubmittingSale = true;
+
+    const subtotal = counterTicket.reduce((sum, line) => sum + (line.unit_price * line.quantity), 0);
+    const discountAmount = calculateDiscountAmount(subtotal, activeTicketDiscount);
+    const total = Math.max(0, subtotal - discountAmount);
 
     try {
       const { data: orderData, error: orderError } = await supabase
         .from('restaurant_orders')
         .insert({
           store_id: store.id,
-          customer_name: 'Comptoir',
+          customer_name: counterCustomerName || 'Comptoir',
           customer_phone: null,
           order_type: 'counter',
           pickup_time: 'Immédiat',
           status: 'completed',
           payment_method: paymentMethod,
           payment_status: 'paid',
+          subtotal_price: subtotal,
+          discount_name: activeTicketDiscount && discountAmount > 0 ? activeTicketDiscount.name : null,
+          discount_type: activeTicketDiscount && discountAmount > 0 ? activeTicketDiscount.discount_type : null,
+          discount_value: activeTicketDiscount && discountAmount > 0 ? Number(activeTicketDiscount.value) : 0,
+          discount_amount: discountAmount,
           total_price: total,
-          staff_id: currentStaff ? currentStaff.id : null,
+          is_test: isTestMode,
+          ...(supabase.codePreview?{}:{staff_id:currentStaff?currentStaff.id:null}),
           staff_name: currentStaff ? currentStaff.name : 'Caissier'
         })
         .select()
@@ -910,24 +2107,38 @@ export function renderPosView(container, store, categories, items) {
         order_id: orderData.id,
         item_name: line.name,
         selected_size: line.selected_size,
+        selected_secondary: line.selected_secondary || null,
         selected_sauce: line.selected_sauce,
-        selected_extras: line.selected_extras,
+        selected_extras: line.selected_extras || [],
+        selected_options: line.selected_options || [],
         quantity: line.quantity,
         unit_price: line.unit_price,
-        total_price: line.unit_price * line.quantity
+        total_price: line.unit_price * line.quantity,
+        notes: line.notes || null
       }));
 
-      await supabase.from('restaurant_order_items').insert(itemsToInsert);
+      const { error: itemsError } = await supabase
+        .from('restaurant_order_items')
+        .insert(itemsToInsert);
+
+      if (itemsError) throw itemsError;
 
       playSuccessChime();
       const savedLines = [...counterTicket];
       counterTicket = [];
+      counterSelectedMethod = null;
+      counterCustomerName = '';
+      activeTicketDiscount = null;
       fetchOrders();
-      openReceiptModal(orderData, savedLines);
+      if (shouldPrint) {
+        printThermalReceiptDirect(orderData, savedLines);
+      }
 
     } catch (err) {
       console.error('Counter checkout error:', err);
-      alert('Erreur lors de la validation du ticket.');
+      alert(`Erreur lors de la validation du ticket : ${err?.message || 'Erreur inconnue'}`);
+    } finally {
+      isSubmittingSale = false;
     }
   }
 
@@ -1118,21 +2329,28 @@ export function renderPosView(container, store, categories, items) {
         </div>
 
         <!-- Section: Clôture Z & Audit Légal (Art. 286 I-3° bis CGI) -->
-        <div class="p-4 sm:p-5 rounded-2xl border-2 border-orange-200 bg-gradient-to-br from-orange-50/70 to-amber-50/40 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 shadow-sm">
+        <div class="p-4 sm:p-5 rounded-2xl border-2 ${isTestMode ? 'border-amber-300 bg-amber-50/70' : 'border-orange-200 bg-gradient-to-br from-orange-50/70 to-amber-50/40'} flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 shadow-sm">
           <div class="space-y-1">
             <div class="flex items-center space-x-2">
-              <span class="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse"></span>
+              <span class="w-2.5 h-2.5 rounded-full ${isTestMode ? 'bg-amber-500' : 'bg-emerald-500'} animate-pulse"></span>
               <h3 class="font-black text-slate-900 text-sm tracking-wide uppercase">${t('z_closing_section_title', currentLang)}</h3>
-              <span class="text-[10px] bg-slate-900 text-white font-mono px-2 py-0.5 rounded-full">Art. 286 CGI</span>
+              <span class="text-[10px] ${isTestMode ? 'bg-amber-400 text-slate-950 font-black' : 'bg-slate-900 text-white font-mono'} px-2 py-0.5 rounded-full">${isTestMode ? 'MODE TEST (PROTÉGÉ)' : 'Art. 286 CGI'}</span>
             </div>
             <p class="text-xs text-slate-600">
-              ${t('z_closing_section_desc', currentLang)}
+              ${isTestMode
+                ? (currentLang === 'en' ? 'Test Mode is active: Z-Report runs as a simulation only without altering real fiscal records or the Perpetual Grand Total.' : 'Mode Test actif : la clôture Z s\'exécute en simulation uniquement, sans toucher aux écritures fiscales réelles ni au Grand Total Perpétuel.')
+                : t('z_closing_section_desc', currentLang)}
             </p>
           </div>
 
-          <div class="flex items-center space-x-2 w-full sm:w-auto shrink-0">
+          <div class="flex flex-wrap items-center gap-2 w-full sm:w-auto shrink-0">
+            ${isTestMode ? `
+              <button id="reset-test-orders-btn" class="bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 text-xs font-bold px-3 py-2.5 rounded-xl transition-all shadow-sm active:scale-95">
+                🗑️ ${currentLang === 'en' ? 'Clear Test Orders' : 'Effacer commandes test'}
+              </button>
+            ` : ''}
             <button id="close-z-btn" class="flex-1 sm:flex-initial bg-slate-900 hover:bg-black text-white text-xs font-bold px-4 py-2.5 rounded-xl transition-all shadow flex items-center justify-center space-x-1.5 active:scale-95">
-              <span>${t('btn_close_z', currentLang)}</span>
+              <span>${isTestMode ? (currentLang === 'en' ? '🧪 Preview Test Z-Report' : '🧪 Simuler Rapport Z (Test)') : t('btn_close_z', currentLang)}</span>
             </button>
             <button id="export-fiscal-btn" title="Télécharger l'Archive Fiscale pour audit DGFiP" class="bg-white hover:bg-slate-100 text-slate-800 border border-slate-300 text-xs font-bold px-3 py-2.5 rounded-xl transition-all flex items-center justify-center space-x-1 shadow-sm active:scale-95">
               <span>${t('btn_fiscal_archive', currentLang)}</span>
@@ -1151,8 +2369,23 @@ export function renderPosView(container, store, categories, items) {
       });
     });
 
+    container.querySelector('#reset-test-orders-btn')?.addEventListener('click', async () => {
+      if (!isTestMode) return;
+      if (!confirm(currentLang === 'en' ? 'Delete all test orders for this store? (Real fiscal data is untouched)' : 'Supprimer toutes les commandes de test ? (Aucune donnée fiscale réelle ne sera touchée)')) return;
+      const { data, error } = await supabase.rpc('reset_test_mode_orders', { p_store_id: store.id });
+      if (error) {
+        alert(`Erreur : ${error.message}`);
+      } else {
+        alert(`✅ ${data || 0} commande(s) de test supprimée(s).`);
+        fetchOrders();
+      }
+    });
+
     container.querySelector('#close-z-btn')?.addEventListener('click', async () => {
-      if (!confirm("Voulez-vous clôturer la caisse pour aujourd'hui et émettre le Rapport Z officiel ? Les ventes actuelles seront scellées.")) return;
+      const confirmMsg = isTestMode
+        ? (currentLang === 'en' ? 'Run a simulated Test Z-Report preview? No real fiscal data will be modified.' : 'Lancer une simulation du Rapport Z de test ? Aucune donnée fiscale réelle ne sera modifiée.')
+        : "Voulez-vous clôturer la caisse pour aujourd'hui et émettre le Rapport Z officiel ? Les ventes actuelles seront scellées.";
+      if (!confirm(confirmMsg)) return;
       
       try {
         const { data, error } = await supabase.rpc('close_daily_z_report', {
@@ -1212,12 +2445,15 @@ export function renderPosView(container, store, categories, items) {
             <p class="text-xs text-slate-500">${t('menu_mgmt_desc', currentLang)}</p>
           </div>
 
-          <div class="grid grid-cols-3 sm:flex items-center gap-1.5 sm:space-x-2 w-full sm:w-auto">
+          <div class="grid grid-cols-2 sm:flex items-center gap-1.5 sm:space-x-2 w-full sm:w-auto">
             <button id="manage-team-btn" class="text-[11px] sm:text-xs bg-slate-900 hover:bg-black text-white px-2 sm:px-3.5 py-2 sm:py-2.5 rounded-xl font-bold transition-colors flex items-center justify-center space-x-1 shadow">
               <span>${t('btn_team', currentLang, staffList.length)}</span>
             </button>
+            <button id="manage-discounts-btn" class="text-[11px] sm:text-xs bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 px-2 sm:px-3.5 py-2 sm:py-2.5 rounded-xl font-bold transition-colors text-center">
+              <span>${t('btn_discounts', currentLang, discountsList.length)}</span>
+            </button>
             <button id="add-category-btn" class="text-[11px] sm:text-xs bg-slate-100 hover:bg-slate-200 text-slate-700 px-2 sm:px-3.5 py-2 sm:py-2.5 rounded-xl font-bold transition-colors text-center">
-              + Catégorie
+              📂 Catégories (${categories.length})
             </button>
             <button id="add-item-btn" class="text-[11px] sm:text-xs bg-orange-600 hover:bg-orange-700 text-white px-2.5 sm:px-4 py-2 sm:py-2.5 rounded-xl font-bold shadow-md shadow-orange-600/25 transition-transform active:scale-95 flex items-center justify-center space-x-1">
               <span>${t('btn_add_item', currentLang)}</span>
@@ -1229,12 +2465,12 @@ export function renderPosView(container, store, categories, items) {
         <div class="bg-gradient-to-r from-slate-900 to-slate-800 rounded-2xl p-3.5 sm:p-4 text-white flex flex-col md:flex-row items-start md:items-center justify-between gap-3 shadow">
           <div class="space-y-1">
             <div class="flex items-center space-x-2">
-              <span class="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse"></span>
-              <span class="text-xs font-black tracking-wider uppercase text-emerald-400">${t('admin_control_title', currentLang)}</span>
+              <span class="w-2.5 h-2.5 rounded-full ${isTestMode ? 'bg-amber-400' : 'bg-emerald-400'} animate-pulse"></span>
+              <span class="text-xs font-black tracking-wider uppercase ${isTestMode ? 'text-amber-400' : 'text-emerald-400'}">${t('admin_control_title', currentLang)}</span>
               <span class="text-[10px] bg-slate-700 text-slate-300 px-2 py-0.5 rounded-full font-mono">${store.slug}.allonssy.com</span>
             </div>
             <p class="text-xs text-slate-300">
-              <strong class="text-white">${t('admin_control_desc', currentLang)}</strong>
+              <strong class="text-white">${isTestMode ? '🧪 MODE TEST ACTIF : Publication sur Allonssy désactivée & données fiscales réelles protégées.' : t('admin_control_desc', currentLang)}</strong>
             </p>
           </div>
           <div class="flex flex-wrap items-center gap-2 shrink-0 w-full sm:w-auto">
@@ -1250,19 +2486,37 @@ export function renderPosView(container, store, categories, items) {
           </div>
         </div>
 
-        <!-- Filter Categories Bar -->
-        <div class="flex space-x-2 overflow-x-auto pb-1 shrink-0 hide-scrollbar">
-          <button data-mgr-cat="all" class="mgr-cat-btn px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all whitespace-nowrap ${managerSelectedCat === 'all' ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}">
-            ${t('all_items', currentLang, items.length)}
-          </button>
-          ${categories.map(c => {
-            const count = items.filter(i => i.category_id === c.id).length;
-            return `
-              <button data-mgr-cat="${c.id}" class="mgr-cat-btn px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all whitespace-nowrap ${managerSelectedCat === c.id ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}">
-                ${c.name} (${count})
-              </button>
-            `;
-          }).join('')}
+        <!-- Categories Management Bar (Add / Filter / Delete) -->
+        <div class="bg-slate-50 border border-slate-200 rounded-2xl p-2.5 sm:p-3 space-y-2 shrink-0">
+          <div class="flex items-center justify-between gap-2">
+            <span class="text-[11px] font-extrabold uppercase tracking-wider text-slate-500">${t('categories_list_label', currentLang)} (${categories.length})</span>
+            <button id="inline-manage-cat-btn" class="text-[11px] font-bold text-orange-600 hover:text-orange-700 bg-orange-50 hover:bg-orange-100 px-2.5 py-1 rounded-lg border border-orange-200 transition-colors">
+              + ${currentLang === 'en' ? 'Add / Manage' : 'Ajouter / Gérer'}
+            </button>
+          </div>
+          <div class="flex flex-wrap gap-1.5">
+            <button data-mgr-cat="all" class="mgr-cat-btn px-3 py-1.5 rounded-xl text-xs font-bold transition-all whitespace-nowrap ${managerSelectedCat === 'all' ? 'bg-slate-900 text-white shadow-sm' : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-100'}">
+              ${t('all_items', currentLang, items.length)}
+            </button>
+            ${byCatalogName(categories).map(c => {
+              const count = items.filter(i => i.category_id === c.id).length;
+              const isSel = managerSelectedCat === c.id;
+              return `
+                <div class="inline-flex items-center rounded-xl overflow-hidden border ${isSel ? 'bg-slate-900 text-white border-slate-900 shadow-sm' : 'bg-white text-slate-700 border-slate-200'}">
+                  <button data-mgr-cat="${c.id}" class="mgr-cat-btn flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold transition-all whitespace-nowrap ${isSel ? 'text-white' : 'hover:bg-slate-50'}">
+                    ${c.image_url ? `<img src="${escapeHtml(c.image_url)}" alt="${escapeHtml(c.name)}" class="w-4 h-4 rounded-md object-cover border border-black/10">` : ''}
+                    <span>${escapeHtml(c.name)} (${count})</span>
+                  </button>
+                  <button data-edit-cat="${c.id}" title="${t('edit', currentLang)}" class="px-2 py-1.5 text-[11px] font-bold transition-colors ${isSel ? 'text-slate-300 hover:text-orange-300 hover:bg-slate-800 border-l border-slate-700' : 'text-slate-400 hover:text-orange-600 hover:bg-orange-50 border-l border-slate-200'}">
+                    ✏️
+                  </button>
+                  <button data-delete-cat="${c.id}" title="${t('delete', currentLang)}" class="px-2 py-1.5 text-[11px] font-bold transition-colors ${isSel ? 'text-slate-300 hover:text-red-300 hover:bg-slate-800 border-l border-slate-700' : 'text-slate-400 hover:text-red-600 hover:bg-red-50 border-l border-slate-200'}">
+                    ✕
+                  </button>
+                </div>
+              `;
+            }).join('')}
+          </div>
         </div>
 
         <!-- Items Table / Grid -->
@@ -1275,29 +2529,55 @@ export function renderPosView(container, store, categories, items) {
             </div>
           ` : `
             <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
-              ${displayedItems.map(item => {
+              ${byCatalogName(displayedItems).map(item => {
                 const cat = categories.find(c => c.id === item.category_id);
                 const hasSizes = item.sizes && item.sizes.length > 0;
+                const secOpts = item.secondary_variation?.options || [];
+                const itemSteps = getItemSteps(item);
+                const minPrice = hasSizes ? Math.min(...item.sizes.map(s => Number(s.price))) : Number(item.price);
                 return `
                   <div class="p-4 rounded-2xl border border-slate-200 bg-slate-50/50 hover:bg-white hover:border-slate-300 transition-all flex flex-col justify-between space-y-3">
                     <div>
-                      <div class="flex justify-between items-start gap-2">
-                        <div>
-                          <h4 class="font-bold text-slate-900 text-sm">${item.name}</h4>
-                          <span class="text-[10px] bg-slate-200/80 text-slate-700 font-semibold px-2 py-0.5 rounded-md mt-1 inline-block">
-                            ${cat?.name || 'Catégorie'}
-                          </span>
+                      <div class="flex justify-between items-start gap-2.5">
+                        <div class="flex items-start gap-2.5 min-w-0">
+                          ${item.image_url ? `
+                            <img src="${escapeHtml(item.image_url)}" alt="${escapeHtml(item.name)}" class="w-12 h-12 rounded-xl object-cover shrink-0 border border-slate-200 shadow-sm mt-0.5">
+                          ` : ''}
+                          <div class="min-w-0">
+                            <h4 class="font-bold text-slate-900 text-sm truncate">${escapeHtml(item.name)}</h4>
+                            <span class="text-[10px] bg-slate-200/80 text-slate-700 font-semibold px-2 py-0.5 rounded-md mt-1 inline-block">
+                              ${escapeHtml(cat?.name || 'Catégorie')}
+                            </span>
+                          </div>
                         </div>
-                        <span class="font-black text-sm text-slate-900 bg-white px-2.5 py-1 rounded-lg border border-slate-200 shadow-sm">
-                          ${hasSizes ? `Dès ${Number(item.sizes[0].price).toFixed(2)} €` : `${Number(item.price).toFixed(2)} €`}
+                        <span class="font-black text-sm text-slate-900 bg-white px-2.5 py-1 rounded-lg border border-slate-200 shadow-sm shrink-0">
+                          ${(hasSizes && item.sizes.length > 1) || secOpts.length > 0 ? `Dès ${minPrice.toFixed(2)} €` : `${minPrice.toFixed(2)} €`}
                         </span>
                       </div>
-                      ${item.description ? `<p class="text-xs text-slate-500 mt-1.5 line-clamp-2">${item.description}</p>` : ''}
+                      ${item.description ? `<p class="text-xs text-slate-500 mt-1.5 line-clamp-2">${escapeHtml(item.description)}</p>` : ''}
                       ${hasSizes ? `
                         <div class="flex flex-wrap gap-1 mt-2">
-                          ${item.sizes.map(s => `
+                          ${byCatalogName(item.sizes).map(s => `
                             <span class="text-[10px] bg-orange-50 text-orange-800 font-medium px-1.5 py-0.5 rounded border border-orange-100">
-                              ${s.name}: ${Number(s.price).toFixed(2)}€
+                              ${escapeHtml(s.name)}: ${Number(s.price).toFixed(2)}€
+                            </span>
+                          `).join('')}
+                        </div>
+                      ` : ''}
+                      ${secOpts.length > 0 ? `
+                        <div class="flex flex-wrap gap-1 mt-1.5">
+                          ${byCatalogName(secOpts).map(s => `
+                            <span class="text-[10px] bg-purple-50 text-purple-800 font-medium px-1.5 py-0.5 rounded border border-purple-100">
+                              ${escapeHtml(s.name)}${Number(s.price) > 0 ? ` (+${Number(s.price).toFixed(2)}€)` : ''}
+                            </span>
+                          `).join('')}
+                        </div>
+                      ` : ''}
+                      ${itemSteps.length > 0 ? `
+                        <div class="flex flex-wrap gap-1 mt-1.5">
+                          ${byCatalogName(itemSteps, step => step.title).map(st => `
+                            <span class="text-[10px] bg-blue-50 text-blue-800 font-medium px-1.5 py-0.5 rounded border border-blue-100">
+                              ${escapeHtml(st.title)} (${(st.options || []).length})
                             </span>
                           `).join('')}
                         </div>
@@ -1336,13 +2616,42 @@ export function renderPosView(container, store, categories, items) {
       });
     });
 
-    container.querySelector('#add-item-btn')?.addEventListener('click', () => openItemModal());
+    container.querySelector('#add-item-btn')?.addEventListener('click', () => {
+      if (categories.length === 0) {
+        alert(currentLang === 'en' ? 'Please create at least one category first.' : 'Veuillez créer au moins une catégorie avant d\'ajouter un article.');
+        openCategoryModal();
+        return;
+      }
+      openItemModal();
+    });
     container.querySelector('#add-category-btn')?.addEventListener('click', () => openCategoryModal());
+    container.querySelector('#inline-manage-cat-btn')?.addEventListener('click', () => openCategoryModal());
+    container.querySelector('#manage-discounts-btn')?.addEventListener('click', openDiscountsModal);
+
+    container.querySelectorAll('[data-edit-cat]').forEach(btn => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const catId = btn.getAttribute('data-edit-cat');
+        openCategoryModal(catId);
+      });
+    });
+
+    container.querySelectorAll('[data-delete-cat]').forEach(btn => {
+      btn.addEventListener('click', async (e) => {
+        e.stopPropagation();
+        const catId = btn.getAttribute('data-delete-cat');
+        await deleteCategoryById(catId);
+      });
+    });
     container.querySelector('#manage-team-btn')?.addEventListener('click', openTeamModal);
     container.querySelector('#tax-cert-btn')?.addEventListener('click', openTaxCertificateModal);
     container.querySelector('#tech-dossier-btn')?.addEventListener('click', openTechDossierModal);
 
     container.querySelector('#manual-sync-btn')?.addEventListener('click', async () => {
+      if (isTestMode) {
+        alert(currentLang === 'en' ? 'Test Mode is active: live sync to Allonssy is disabled so test items are not published.' : 'Mode Test actif : la synchronisation en direct vers Allonssy est désactivée pour ne pas publier le menu de test.');
+        return;
+      }
       const btn = container.querySelector('#manual-sync-btn');
       const originalText = btn.innerHTML;
       btn.innerHTML = '<span>⏳ Synchronisation...</span>';
@@ -1460,7 +2769,7 @@ export function renderPosView(container, store, categories, items) {
         const st = staffList.find(s => s.id === staffId);
         if (st) {
           const pin = prompt(`Entrez le code PIN pour ${st.name} :`);
-          if (pin === st.pin || pin === '1234') {
+          if (pin === st.pin) {
             currentStaff = st;
             sessionStorage.setItem(`allonssy_current_staff_${store.id}`, JSON.stringify(currentStaff));
             modal.remove();
@@ -1565,51 +2874,459 @@ export function renderPosView(container, store, categories, items) {
     });
   }
 
-  function openCategoryModal() {
+  async function deleteCategoryById(catId) {
+    const cat = categories.find(c => c.id === catId);
+    if (!cat) return false;
+
+    const catItemCount = items.filter(i => i.category_id === catId).length;
+    const msg = catItemCount > 0
+      ? t('delete_cat_with_items_confirm', currentLang, cat.name, catItemCount)
+      : `${t('delete_cat_confirm', currentLang)} ("${cat.name}")`;
+
+    if (!confirm(msg)) return false;
+
+    const { error } = await supabase
+      .from('restaurant_categories')
+      .delete()
+      .eq('id', catId);
+
+    if (error) {
+      alert(`Erreur lors de la suppression : ${error.message}`);
+      return false;
+    }
+
+    categories = categories.filter(c => c.id !== catId);
+    items = items.filter(i => i.category_id !== catId);
+    if (managerSelectedCat === catId) managerSelectedCat = 'all';
+    if (counterSelectedCat === catId) counterSelectedCat = categories[0]?.id || null;
+    renderPosScreen();
+    return true;
+  }
+
+  async function updateCategoryById(catId, newName, newImageUrl) {
+    const trimmed = (newName || '').trim();
+    if (!trimmed) return false;
+    const payload = { name: trimmed };
+    if (newImageUrl !== undefined) {
+      payload.image_url = newImageUrl;
+    }
+    const { error } = await supabase
+      .from('restaurant_categories')
+      .update(payload)
+      .eq('id', catId);
+
+    if (error) {
+      alert(`Erreur lors de la modification : ${error.message}`);
+      return false;
+    }
+
+    const cat = categories.find(c => c.id === catId);
+    if (cat) {
+      cat.name = trimmed;
+      if (newImageUrl !== undefined) cat.image_url = newImageUrl;
+    }
+    renderPosScreen();
+    return true;
+  }
+
+  async function renameCategoryById(catId, newName) {
+    return updateCategoryById(catId, newName, undefined);
+  }
+
+  function openCategoryModal(initialEditCatId = null) {
+    let editingCatId = initialEditCatId;
+    let newCatImageUrl = null;
+    let editCatImageUrl = null;
+
+    if (editingCatId) {
+      const initCat = categories.find(c => c.id === editingCatId);
+      if (initCat) editCatImageUrl = initCat.image_url || null;
+    }
+
     const modal = document.createElement('div');
     modal.className = 'fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/60 backdrop-blur-sm p-0 sm:p-4 animate-fade-in';
-    modal.innerHTML = `
-      <div class="bg-white w-full max-w-sm rounded-t-3xl sm:rounded-3xl p-5 sm:p-6 shadow-2xl space-y-4 safe-bottom">
-        <div class="w-10 h-1 bg-slate-300 rounded-full mx-auto mb-1 sm:hidden shrink-0"></div>
-        <h3 class="text-lg font-black text-slate-900">Nouvelle Catégorie</h3>
-        
-        <div>
-          <label class="block text-xs font-bold text-slate-700 mb-1">Nom de la catégorie *</label>
-          <input type="text" id="new-cat-name" placeholder="Ex: Tacos, Pâtes, Glaces..." class="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:ring-2 focus:ring-orange-500 text-sm">
-        </div>
 
-        <div class="flex justify-end space-x-2 pt-2">
-          <button id="cancel-cat-btn" class="px-4 py-2 text-xs font-bold text-slate-500 hover:text-slate-700">${t('cancel', currentLang)}</button>
-          <button id="save-cat-btn" class="px-4 py-2 text-xs font-bold bg-orange-600 hover:bg-orange-700 text-white rounded-xl shadow">Créer</button>
-        </div>
-      </div>
-    `;
-
-    document.body.appendChild(modal);
-
-    modal.querySelector('#cancel-cat-btn').addEventListener('click', () => modal.remove());
-    modal.querySelector('#save-cat-btn').addEventListener('click', async () => {
-      const name = modal.querySelector('#new-cat-name').value.trim();
-      if (!name) return alert('Veuillez entrer un nom de catégorie.');
-
-      const { data, error } = await supabase
-        .from('restaurant_categories')
-        .insert({
-          store_id: store.id,
-          name: name,
-          sort_order: categories.length + 1
-        })
-        .select()
-        .single();
-
-      if (!error && data) {
-        categories.push(data);
-        modal.remove();
-        renderPosScreen();
-      } else {
-        alert('Erreur lors de la création de la catégorie.');
+    function drawCatModal() {
+      const activeEditCat = editingCatId ? categories.find(c => c.id === editingCatId) : null;
+      if (activeEditCat && editCatImageUrl === null && activeEditCat.image_url) {
+        editCatImageUrl = activeEditCat.image_url;
       }
-    });
+
+      modal.innerHTML = `
+        <div class="bg-white w-full max-w-lg rounded-t-3xl sm:rounded-3xl p-5 sm:p-6 shadow-2xl space-y-4 max-h-[90vh] flex flex-col safe-bottom">
+          <div class="w-10 h-1 bg-slate-300 rounded-full mx-auto mb-1 sm:hidden shrink-0"></div>
+          <div class="flex justify-between items-center pb-2 border-b border-slate-100 shrink-0">
+            <h3 class="text-lg font-black text-slate-900">${t('categories_manage_title', currentLang)}</h3>
+            <button type="button" id="close-cat-modal" class="p-1 text-slate-400 hover:text-slate-600">✕</button>
+          </div>
+
+          <!-- Add new category -->
+          <div class="space-y-2 shrink-0 bg-slate-50 p-3 rounded-2xl border border-slate-200">
+            <label class="block text-xs font-bold text-slate-700">${t('categories_add_label', currentLang)}</label>
+            <div class="flex flex-col sm:flex-row gap-2">
+              <input type="text" id="new-cat-name" placeholder="Ex: Tacos, Pizzas, Burgers, Boissons..." class="flex-1 px-3.5 py-2.5 rounded-xl border border-slate-200 focus:ring-2 focus:ring-orange-500 text-sm bg-white">
+              
+              <!-- Mini image picker for new category -->
+              <div class="flex items-center gap-2 shrink-0">
+                <input type="file" id="new-cat-img-file" accept="image/*" class="hidden">
+                ${newCatImageUrl ? `
+                  <div class="relative group shrink-0">
+                    <img src="${escapeHtml(newCatImageUrl)}" class="w-10 h-10 rounded-xl object-cover border border-slate-200 shadow-sm">
+                    <button type="button" id="remove-new-cat-img" class="absolute -top-1 -right-1 bg-red-600 text-white rounded-full w-4 h-4 flex items-center justify-center text-[10px] font-bold shadow">✕</button>
+                  </div>
+                ` : `
+                  <button type="button" id="pick-new-cat-img-btn" class="px-3 py-2 text-xs font-bold bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 rounded-xl flex items-center gap-1.5 transition-colors shadow-sm">
+                    <span>📷</span>
+                    <span>Image</span>
+                  </button>
+                `}
+                <button type="button" id="save-cat-btn" class="px-4 py-2.5 text-xs font-bold bg-orange-600 hover:bg-orange-700 text-white rounded-xl shadow shrink-0">
+                  + ${currentLang === 'en' ? 'Add' : 'Ajouter'}
+                </button>
+              </div>
+            </div>
+            <div id="new-cat-upload-status" class="text-[11px] text-orange-600 font-semibold hidden"></div>
+          </div>
+
+          <!-- Existing Categories List -->
+          <div class="flex-1 overflow-y-auto space-y-2 pt-2 border-t border-slate-100">
+            <div class="text-[11px] font-bold uppercase tracking-wider text-slate-400">${t('categories_list_label', currentLang)} (${categories.length})</div>
+            ${categories.length === 0 ? `
+              <p class="text-xs text-slate-400 py-6 text-center">${t('categories_empty', currentLang)}</p>
+            ` : byCatalogName(categories).map(cat => {
+              const count = items.filter(i => i.category_id === cat.id).length;
+              const isEditing = editingCatId === cat.id;
+              const curImg = isEditing ? editCatImageUrl : cat.image_url;
+              return `
+                <div class="p-3 rounded-2xl border ${isEditing ? 'border-orange-400 bg-orange-50/40' : 'border-slate-200 bg-slate-50/70'} flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2.5">
+                  ${isEditing ? `
+                    <div class="flex-1 flex flex-col sm:flex-row items-stretch sm:items-center gap-2 min-w-0">
+                      <input type="text" id="edit-cat-input" value="${escapeHtml(cat.name)}" class="flex-1 min-w-0 px-3 py-1.5 rounded-xl border border-orange-300 bg-white text-sm font-bold focus:ring-2 focus:ring-orange-500">
+                      <div class="flex items-center gap-2 shrink-0">
+                        <input type="file" id="edit-cat-img-file" accept="image/*" class="hidden">
+                        ${curImg ? `
+                          <div class="relative group shrink-0">
+                            <img src="${escapeHtml(curImg)}" class="w-9 h-9 rounded-xl object-cover border border-slate-200 shadow-sm">
+                            <button type="button" id="remove-edit-cat-img" class="absolute -top-1 -right-1 bg-red-600 text-white rounded-full w-4 h-4 flex items-center justify-center text-[10px] font-bold shadow">✕</button>
+                          </div>
+                        ` : `
+                          <button type="button" id="pick-edit-cat-img-btn" class="px-2.5 py-1.5 text-xs font-bold bg-white text-slate-700 border border-slate-200 rounded-xl hover:bg-slate-100 flex items-center gap-1 shadow-sm">
+                            <span>📷</span>
+                            <span>Image</span>
+                          </button>
+                        `}
+                      </div>
+                    </div>
+                    <div class="flex items-center justify-end gap-1 shrink-0 pt-1 sm:pt-0">
+                      <button type="button" data-save-edit-cat="${cat.id}" class="text-xs font-bold bg-orange-600 text-white px-3 py-1.5 rounded-xl shadow-sm">${t('save', currentLang)}</button>
+                      <button type="button" id="cancel-edit-cat" class="text-xs font-bold text-slate-500 px-2 py-1.5">✕</button>
+                    </div>
+                  ` : `
+                    <div class="flex items-center gap-2.5 min-w-0">
+                      ${cat.image_url ? `
+                        <img src="${escapeHtml(cat.image_url)}" alt="${escapeHtml(cat.name)}" class="w-10 h-10 rounded-xl object-cover border border-slate-200 shadow-sm shrink-0">
+                      ` : `
+                        <div class="w-10 h-10 rounded-xl bg-slate-200/70 border border-slate-200 flex items-center justify-center text-slate-400 text-sm font-bold shrink-0">🏷️</div>
+                      `}
+                      <div class="min-w-0">
+                        <div class="font-bold text-slate-900 text-sm truncate">${escapeHtml(cat.name)}</div>
+                        <div class="text-[11px] text-slate-500">${count} ${currentLang === 'en' ? 'item(s)' : 'article(s)'}</div>
+                      </div>
+                    </div>
+                    <div class="flex items-center justify-end gap-1.5 shrink-0">
+                      <button type="button" data-modal-edit-cat="${cat.id}" class="text-xs font-bold text-slate-700 hover:text-orange-600 bg-white hover:bg-orange-50 px-2.5 py-1.5 rounded-xl border border-slate-200 transition-colors">
+                        ${t('edit', currentLang)}
+                      </button>
+                      <button type="button" data-modal-del-cat="${cat.id}" class="text-xs font-bold text-red-600 hover:text-red-700 bg-red-50 hover:bg-red-100 px-2.5 py-1.5 rounded-xl border border-red-100 transition-colors">
+                        ${t('delete', currentLang)}
+                      </button>
+                    </div>
+                  `}
+                </div>
+              `;
+            }).join('')}
+          </div>
+
+          <div class="flex justify-end pt-2 border-t border-slate-100 shrink-0">
+            <button type="button" id="done-cat-btn" class="px-5 py-2 text-xs font-bold bg-slate-900 text-white rounded-xl">${t('close', currentLang)}</button>
+          </div>
+        </div>
+      `;
+
+      modal.querySelector('#close-cat-modal')?.addEventListener('click', () => modal.remove());
+      modal.querySelector('#done-cat-btn')?.addEventListener('click', () => modal.remove());
+
+      // Add category image picker
+      const newImgInput = modal.querySelector('#new-cat-img-file');
+      modal.querySelector('#pick-new-cat-img-btn')?.addEventListener('click', () => newImgInput?.click());
+      newImgInput?.addEventListener('change', async (e) => {
+        const file = e.target.files?.[0];
+        if (!file) return;
+        const statusEl = modal.querySelector('#new-cat-upload-status');
+        if (statusEl) {
+          statusEl.textContent = t('uploading_image', currentLang) || 'Envoi en cours...';
+          statusEl.classList.remove('hidden');
+        }
+        try {
+          newCatImageUrl = await uploadImageFile(file, 'categories');
+          drawCatModal();
+        } catch (err) {
+          alert(`Erreur d'envoi image : ${err.message || err}`);
+          if (statusEl) statusEl.classList.add('hidden');
+        }
+      });
+      modal.querySelector('#remove-new-cat-img')?.addEventListener('click', () => {
+        newCatImageUrl = null;
+        drawCatModal();
+      });
+
+      // Edit category image picker
+      const editImgInput = modal.querySelector('#edit-cat-img-file');
+      modal.querySelector('#pick-edit-cat-img-btn')?.addEventListener('click', () => editImgInput?.click());
+      editImgInput?.addEventListener('change', async (e) => {
+        const file = e.target.files?.[0];
+        if (!file) return;
+        try {
+          editCatImageUrl = await uploadImageFile(file, 'categories');
+          drawCatModal();
+        } catch (err) {
+          alert(`Erreur d'envoi image : ${err.message || err}`);
+        }
+      });
+      modal.querySelector('#remove-edit-cat-img')?.addEventListener('click', () => {
+        editCatImageUrl = null;
+        drawCatModal();
+      });
+
+      const input = modal.querySelector('#new-cat-name');
+      const handleCreate = async () => {
+        const name = input.value.trim();
+        if (!name) return alert('Veuillez entrer un nom de catégorie.');
+
+        const { data, error } = await supabase
+          .from('restaurant_categories')
+          .insert({
+            store_id: store.id,
+            name: name,
+            image_url: newCatImageUrl || null,
+            sort_order: categories.length + 1
+          })
+          .select()
+          .single();
+
+        if (!error && data) {
+          categories.push(data);
+          newCatImageUrl = null;
+          if (!counterSelectedCat) counterSelectedCat = data.id;
+          drawCatModal();
+          renderPosScreen();
+        } else {
+          alert(`Erreur lors de la création de la catégorie : ${error?.message || ''}`);
+        }
+      };
+
+      modal.querySelector('#save-cat-btn')?.addEventListener('click', handleCreate);
+      input?.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') handleCreate();
+      });
+
+      modal.querySelectorAll('[data-modal-edit-cat]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          editingCatId = btn.getAttribute('data-modal-edit-cat');
+          const target = categories.find(c => c.id === editingCatId);
+          editCatImageUrl = target?.image_url || null;
+          drawCatModal();
+        });
+      });
+
+      modal.querySelector('#cancel-edit-cat')?.addEventListener('click', () => {
+        editingCatId = null;
+        editCatImageUrl = null;
+        drawCatModal();
+      });
+
+      const editInput = modal.querySelector('#edit-cat-input');
+      if (editInput) {
+        editInput.focus();
+        editInput.select();
+        editInput.addEventListener('keydown', async (e) => {
+          if (e.key === 'Enter') {
+            const ok = await updateCategoryById(editingCatId, editInput.value, editCatImageUrl);
+            if (ok) {
+              editingCatId = null;
+              editCatImageUrl = null;
+              drawCatModal();
+            }
+          }
+        });
+      }
+
+      modal.querySelector('[data-save-edit-cat]')?.addEventListener('click', async () => {
+        const catId = modal.querySelector('[data-save-edit-cat]')?.getAttribute('data-save-edit-cat');
+        const val = modal.querySelector('#edit-cat-input')?.value;
+        const ok = await updateCategoryById(catId, val, editCatImageUrl);
+        if (ok) {
+          editingCatId = null;
+          editCatImageUrl = null;
+          drawCatModal();
+        }
+      });
+
+      modal.querySelectorAll('[data-modal-del-cat]').forEach(btn => {
+        btn.addEventListener('click', async () => {
+          const catId = btn.getAttribute('data-modal-del-cat');
+          const deleted = await deleteCategoryById(catId);
+          if (deleted) {
+            if (editingCatId === catId) {
+              editingCatId = null;
+              editCatImageUrl = null;
+            }
+            drawCatModal();
+          }
+        });
+      });
+    }
+
+    modal.addEventListener('click', (e) => { if (e.target === modal) modal.remove(); });
+    document.body.appendChild(modal);
+    drawCatModal();
+  }
+
+  function openDiscountsModal() {
+    let editingDiscId = null;
+    const modal = document.createElement('div');
+    modal.className = 'fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/60 backdrop-blur-sm p-0 sm:p-4 animate-fade-in';
+
+    function drawDiscModal() {
+      const editingDisc = editingDiscId ? discountsList.find(d => d.id === editingDiscId) : null;
+
+      modal.innerHTML = `
+        <div class="bg-white w-full max-w-md rounded-t-3xl sm:rounded-3xl p-5 sm:p-6 shadow-2xl space-y-4 max-h-[88vh] flex flex-col safe-bottom">
+          <div class="w-10 h-1 bg-slate-300 rounded-full mx-auto mb-1 sm:hidden shrink-0"></div>
+          <div class="flex justify-between items-center pb-2 border-b border-slate-100 shrink-0">
+            <h3 class="text-base sm:text-lg font-black text-slate-900">🏷️ ${t('discounts_modal_title', currentLang)}</h3>
+            <button type="button" id="close-disc-modal" class="p-1 text-slate-400 hover:text-slate-600">✕</button>
+          </div>
+
+          <!-- Add / Edit Discount Form -->
+          <div class="p-3.5 bg-slate-50 border border-slate-200 rounded-2xl space-y-2.5 shrink-0">
+            <div class="flex items-center justify-between">
+              <span class="text-xs font-bold text-slate-700">${editingDisc ? (currentLang === 'en' ? 'Edit discount' : 'Modifier la remise') : t('discount_add_label', currentLang)}</span>
+              ${editingDisc ? `<button type="button" id="cancel-edit-disc" class="text-[11px] font-bold text-slate-500 hover:text-slate-700">${t('cancel', currentLang)}</button>` : ''}
+            </div>
+            <input type="text" id="disc-name-input" value="${escapeHtml(editingDisc?.name || '')}" placeholder="${t('discount_name_label', currentLang)}" class="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs font-semibold">
+            <div class="grid grid-cols-2 gap-2">
+              <select id="disc-type-select" class="px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs font-bold">
+                <option value="percentage" ${(!editingDisc || editingDisc.discount_type === 'percentage') ? 'selected' : ''}>${t('discount_type_percentage', currentLang)}</option>
+                <option value="fixed" ${editingDisc?.discount_type === 'fixed' ? 'selected' : ''}>${t('discount_type_fixed', currentLang)}</option>
+              </select>
+              <input type="number" step="0.5" min="0" id="disc-val-input" value="${editingDisc ? Number(editingDisc.value) : ''}" placeholder="${t('discount_value_label', currentLang)}" class="px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs font-bold text-right">
+            </div>
+            <button type="button" id="save-disc-btn" class="w-full py-2.5 bg-orange-600 hover:bg-orange-700 text-white text-xs font-bold rounded-xl shadow">
+              ${editingDisc ? t('save', currentLang) : `+ ${currentLang === 'en' ? 'Add discount type' : 'Créer la remise'}`}
+            </button>
+          </div>
+
+          <!-- Existing Discounts List -->
+          <div class="flex-1 overflow-y-auto space-y-2 pt-1">
+            <div class="text-[11px] font-bold uppercase tracking-wider text-slate-400">${t('discount_list_label', currentLang)} (${discountsList.length})</div>
+            ${discountsList.length === 0 ? `
+              <p class="text-xs text-slate-400 py-6 text-center">${t('discount_empty', currentLang)}</p>
+            ` : discountsList.map(d => `
+              <div class="p-3 rounded-2xl border border-slate-200 bg-white flex items-center justify-between gap-2">
+                <div class="min-w-0">
+                  <div class="font-bold text-slate-900 text-sm truncate">${escapeHtml(d.name)}</div>
+                  <span class="inline-block text-[11px] font-extrabold px-2 py-0.5 rounded-full mt-0.5 ${d.discount_type === 'percentage' ? 'bg-blue-50 text-blue-700' : 'bg-emerald-50 text-emerald-700'}">
+                    ${d.discount_type === 'percentage' ? `-${Number(d.value)}%` : `-${Number(d.value).toFixed(2)} €`}
+                  </span>
+                </div>
+                <div class="flex items-center gap-1.5 shrink-0">
+                  <button type="button" data-edit-disc="${d.id}" class="text-xs font-bold text-slate-700 hover:text-orange-600 bg-slate-50 px-2.5 py-1.5 rounded-xl border border-slate-200">${t('edit', currentLang)}</button>
+                  <button type="button" data-del-disc="${d.id}" class="text-xs font-bold text-red-600 hover:text-red-700 bg-red-50 px-2.5 py-1.5 rounded-xl border border-red-100">${t('delete', currentLang)}</button>
+                </div>
+              </div>
+            `).join('')}
+          </div>
+
+          <div class="flex justify-end pt-2 border-t border-slate-100 shrink-0">
+            <button type="button" id="done-disc-btn" class="px-5 py-2 text-xs font-bold bg-slate-900 text-white rounded-xl">${t('close', currentLang)}</button>
+          </div>
+        </div>
+      `;
+
+      modal.querySelector('#close-disc-modal')?.addEventListener('click', () => modal.remove());
+      modal.querySelector('#done-disc-btn')?.addEventListener('click', () => modal.remove());
+      modal.querySelector('#cancel-edit-disc')?.addEventListener('click', () => {
+        editingDiscId = null;
+        drawDiscModal();
+      });
+
+      modal.querySelector('#save-disc-btn')?.addEventListener('click', async () => {
+        const name = modal.querySelector('#disc-name-input').value.trim();
+        const discountType = modal.querySelector('#disc-type-select').value;
+        const value = parseFloat(modal.querySelector('#disc-val-input').value);
+
+        if (!name) return alert(currentLang === 'en' ? 'Please enter a discount name.' : 'Veuillez entrer un nom de remise.');
+        if (isNaN(value) || value <= 0) return alert(currentLang === 'en' ? 'Please enter a valid positive value.' : 'Veuillez entrer une valeur valide.');
+        if (discountType === 'percentage' && value > 100) return alert(currentLang === 'en' ? 'Percentage cannot exceed 100%.' : 'Le pourcentage ne peut pas dépasser 100%.');
+
+        if (editingDiscId) {
+          const { error } = await supabase
+            .from('restaurant_discounts')
+            .update({ name, discount_type: discountType, value })
+            .eq('id', editingDiscId);
+
+          if (!error) {
+            editingDiscId = null;
+            await fetchDiscounts();
+            drawDiscModal();
+            renderPosScreen();
+          } else {
+            alert(`Erreur : ${error.message}`);
+          }
+        } else {
+          const { error } = await supabase
+            .from('restaurant_discounts')
+            .insert({ store_id: store.id, name, discount_type: discountType, value });
+
+          if (!error) {
+            await fetchDiscounts();
+            drawDiscModal();
+            renderPosScreen();
+          } else {
+            alert(`Erreur : ${error.message}`);
+          }
+        }
+      });
+
+      modal.querySelectorAll('[data-edit-disc]').forEach(b => {
+        b.addEventListener('click', () => {
+          editingDiscId = b.getAttribute('data-edit-disc');
+          drawDiscModal();
+        });
+      });
+
+      modal.querySelectorAll('[data-del-disc]').forEach(b => {
+        b.addEventListener('click', async () => {
+          const id = b.getAttribute('data-del-disc');
+          if (!confirm(currentLang === 'en' ? 'Delete this discount?' : 'Supprimer cette remise ?')) return;
+          const { error } = await supabase.from('restaurant_discounts').delete().eq('id', id);
+          if (!error) {
+            if (activeTicketDiscount?.id === id) activeTicketDiscount = null;
+            if (editingDiscId === id) editingDiscId = null;
+            await fetchDiscounts();
+            drawDiscModal();
+            renderPosScreen();
+          } else {
+            alert(`Erreur : ${error.message}`);
+          }
+        });
+      });
+    }
+
+    modal.addEventListener('click', (e) => { if (e.target === modal) modal.remove(); });
+    document.body.appendChild(modal);
+    drawDiscModal();
   }
 
   function openItemModal(itemToEdit = null) {
@@ -1617,173 +3334,632 @@ export function renderPosView(container, store, categories, items) {
     const modal = document.createElement('div');
     modal.className = 'fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/60 backdrop-blur-sm p-0 sm:p-4 animate-fade-in';
 
-    modal.innerHTML = `
-      <div class="bg-white w-full max-w-lg rounded-t-3xl sm:rounded-3xl p-5 sm:p-6 shadow-2xl space-y-4 max-h-[92vh] overflow-y-auto safe-bottom">
-        <div class="w-10 h-1 bg-slate-300 rounded-full mx-auto mb-1 sm:hidden shrink-0"></div>
-        <div class="flex justify-between items-center pb-2 border-b border-slate-100">
-          <h3 class="text-base sm:text-lg font-black text-slate-900">${isEdit ? 'Modifier l\'Article' : 'Ajouter un Nouvel Article'}</h3>
-          <button id="close-modal-x" class="p-1 text-slate-400 hover:text-slate-600">✕</button>
-        </div>
+    // Form state kept across re-renders of dynamic lists
+    let draftName = itemToEdit?.name || '';
+    let draftCatId = itemToEdit?.category_id || (managerSelectedCat !== 'all' ? managerSelectedCat : categories[0]?.id) || '';
+    let draftDesc = itemToEdit?.description || '';
+    let draftImageUrl = itemToEdit?.image_url || null;
 
-        <div class="space-y-3 text-sm">
-          <div>
-            <label class="block text-xs font-bold text-slate-700 mb-1">Nom de l'article *</label>
-            <input type="text" id="item-name" value="${itemToEdit?.name || ''}" placeholder="Ex: Pizza Tartiflette" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:ring-2 focus:ring-orange-500 text-sm">
+    // Variations state (1, 2, 3+ rows)
+    let draftVariations = (Array.isArray(itemToEdit?.sizes) && itemToEdit.sizes.length > 0)
+      ? itemToEdit.sizes.map(s => ({ name: s.name || '', price: String(s.price ?? '') }))
+      : [{ name: 'Standard', price: itemToEdit ? String(itemToEdit.price ?? '8.00') : '8.00' }];
+
+    // Secondary variation state (optional 2nd variation after the 1st, e.g. Seul / Avec boisson / Avec frites+boisson)
+    let draftSecondaryVariation = (itemToEdit?.secondary_variation && Array.isArray(itemToEdit.secondary_variation.options) && itemToEdit.secondary_variation.options.length > 0)
+      ? {
+          title: itemToEdit.secondary_variation.title || (currentLang === 'en' ? 'Formula' : 'Formule'),
+          options: itemToEdit.secondary_variation.options.map(o => ({ name: o.name || '', price: String(o.price ?? '0') }))
+        }
+      : null;
+
+    // Customization Steps state (option_groups)
+    let draftSteps = [];
+    if (Array.isArray(itemToEdit?.option_groups) && itemToEdit.option_groups.length > 0) {
+      draftSteps = itemToEdit.option_groups.map(g => ({
+        id: g.id || `step_${Math.random().toString(36).slice(2, 8)}`,
+        title: g.title || '',
+        type: g.type === 'multiple' ? 'multiple' : 'single',
+        required: !!g.required,
+        free_count: String(g.free_count ?? 0),
+        options: (g.options || []).map(o => ({
+          ...o,
+          name: o.name || '',
+          price: String(o.price ?? (g.extra_price ? g.extra_price : '0')),
+          include_free: o.include_free !== undefined ? !!o.include_free : (Number(g.free_count || 0) > 0 && Number(o.price || 0) === 0)
+        }))
+      }));
+    } else if (itemToEdit) {
+      if (Array.isArray(itemToEdit.base_sauces) && itemToEdit.base_sauces.length > 0) {
+        draftSteps.push({
+          id: `step_${Math.random().toString(36).slice(2, 8)}`,
+          title: 'Sauce de base',
+          type: 'single',
+          required: false,
+          free_count: '1',
+          options: itemToEdit.base_sauces.map(s => ({ name: s, price: '0.50', include_free: true }))
+        });
+      }
+      if (Array.isArray(itemToEdit.extras) && itemToEdit.extras.length > 0) {
+        draftSteps.push({
+          id: `step_${Math.random().toString(36).slice(2, 8)}`,
+          title: 'Suppléments',
+          type: 'multiple',
+          required: false,
+          free_count: '0',
+          options: itemToEdit.extras.map(ex => ({ name: ex.name || '', price: String(ex.price ?? '0'), include_free: false }))
+        });
+      }
+    }
+
+    function syncTopFieldsFromDom() {
+      const nameEl = modal.querySelector('#item-name');
+      const catEl = modal.querySelector('#item-cat');
+      const descEl = modal.querySelector('#item-desc');
+      if (nameEl) draftName = nameEl.value;
+      if (catEl) draftCatId = catEl.value;
+      if (descEl) draftDesc = descEl.value;
+
+      modal.querySelectorAll('[data-var-row]').forEach(row => {
+        const idx = Number(row.getAttribute('data-var-row'));
+        if (draftVariations[idx]) {
+          draftVariations[idx].name = row.querySelector('.var-name-input')?.value ?? draftVariations[idx].name;
+          draftVariations[idx].price = row.querySelector('.var-price-input')?.value ?? draftVariations[idx].price;
+        }
+      });
+
+      if (draftSecondaryVariation) {
+        const secTitleEl = modal.querySelector('#sec-var-title');
+        if (secTitleEl) draftSecondaryVariation.title = secTitleEl.value;
+        modal.querySelectorAll('[data-sec-var-row]').forEach(row => {
+          const idx = Number(row.getAttribute('data-sec-var-row'));
+          if (draftSecondaryVariation.options[idx]) {
+            draftSecondaryVariation.options[idx].name = row.querySelector('.sec-var-name-input')?.value ?? draftSecondaryVariation.options[idx].name;
+            draftSecondaryVariation.options[idx].price = row.querySelector('.sec-var-price-input')?.value ?? draftSecondaryVariation.options[idx].price;
+          }
+        });
+      }
+
+      modal.querySelectorAll('[data-step-card]').forEach(card => {
+        const sIdx = Number(card.getAttribute('data-step-card'));
+        const step = draftSteps[sIdx];
+        if (!step) return;
+        step.title = card.querySelector('.step-title-input')?.value ?? step.title;
+        step.type = card.querySelector('.step-type-select')?.value === 'multiple' ? 'multiple' : 'single';
+        step.required = !!card.querySelector('.step-req-cb')?.checked;
+        step.free_count = card.querySelector('.step-free-input')?.value ?? step.free_count;
+        if (parseInt(step.free_count, 10) > 1 && step.type === 'single') {
+          step.type = 'multiple';
+        }
+        card.querySelectorAll('[data-opt-row]').forEach(optRow => {
+          const oIdx = Number(optRow.getAttribute('data-opt-row'));
+          if (step.options[oIdx]) {
+            step.options[oIdx].name = optRow.querySelector('.opt-name-input')?.value ?? step.options[oIdx].name;
+            step.options[oIdx].price = optRow.querySelector('.opt-price-input')?.value ?? step.options[oIdx].price;
+            step.options[oIdx].include_free = !!optRow.querySelector('.opt-free-cb')?.checked;
+          }
+        });
+      });
+    }
+
+    function renderModalBody() {
+      modal.innerHTML = `
+        <div class="bg-white w-full max-w-xl rounded-t-3xl sm:rounded-3xl p-5 sm:p-6 shadow-2xl space-y-4 max-h-[92vh] overflow-y-auto safe-bottom">
+          <div class="w-10 h-1 bg-slate-300 rounded-full mx-auto mb-1 sm:hidden shrink-0"></div>
+          <div class="flex justify-between items-center pb-2 border-b border-slate-100">
+            <h3 class="text-base sm:text-lg font-black text-slate-900">${isEdit ? t('edit_item_title', currentLang) : t('new_item_title', currentLang)}</h3>
+            <button type="button" id="close-modal-x" class="p-1 text-slate-400 hover:text-slate-600">✕</button>
           </div>
 
-          <div>
-            <label class="block text-xs font-bold text-slate-700 mb-1">Catégorie *</label>
-            <select id="item-cat" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:ring-2 focus:ring-orange-500 text-sm bg-white">
-              ${categories.map(c => `
-                <option value="${c.id}" ${itemToEdit?.category_id === c.id ? 'selected' : ''}>${c.name}</option>
-              `).join('')}
-            </select>
-          </div>
-
-          <div>
-            <label class="block text-xs font-bold text-slate-700 mb-1">Description / Ingrédients</label>
-            <textarea id="item-desc" rows="2" placeholder="Ex: Sauce tomate, mozzarella, reblochon, pommes de terre, lardons..." class="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:ring-2 focus:ring-orange-500 text-sm">${itemToEdit?.description || ''}</textarea>
-          </div>
-
-          <!-- Pricing mode -->
-          <div class="p-3 bg-slate-50 rounded-2xl border border-slate-200 space-y-3">
-            <label class="block text-xs font-bold text-slate-800">Tarification & Formats</label>
-            
-            <div class="grid grid-cols-3 gap-2">
+          <div class="space-y-4 text-sm">
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label class="block text-[11px] font-semibold text-slate-500 mb-0.5">Junior (€)</label>
-                <input type="number" step="0.5" id="price-junior" value="${itemToEdit?.sizes?.[0]?.price || itemToEdit?.price || '8.00'}" class="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs font-bold">
+                <label class="block text-xs font-bold text-slate-700 mb-1">${t('field_item_name', currentLang)} *</label>
+                <input type="text" id="item-name" value="${escapeHtml(draftName)}" placeholder="Ex: Tacos 2 Viandes, Pizza Reine..." class="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:ring-2 focus:ring-orange-500 text-sm">
               </div>
+
               <div>
-                <label class="block text-[11px] font-semibold text-slate-500 mb-0.5">Sénior (€)</label>
-                <input type="number" step="0.5" id="price-senior" value="${itemToEdit?.sizes?.[1]?.price || '11.00'}" class="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs font-bold">
-              </div>
-              <div>
-                <label class="block text-[11px] font-semibold text-slate-500 mb-0.5">Méga (€)</label>
-                <input type="number" step="0.5" id="price-mega" value="${itemToEdit?.sizes?.[2]?.price || '16.00'}" class="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs font-bold">
+                <label class="block text-xs font-bold text-slate-700 mb-1">${t('field_item_cat', currentLang)} *</label>
+                <select id="item-cat" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:ring-2 focus:ring-orange-500 text-sm bg-white">
+                  ${byCatalogName(categories).map(c => `
+                    <option value="${c.id}" ${draftCatId === c.id ? 'selected' : ''}>${escapeHtml(c.name)}</option>
+                  `).join('')}
+                </select>
               </div>
             </div>
 
-            <label class="flex items-center space-x-2 text-xs text-slate-600 font-medium">
-              <input type="checkbox" id="single-price-cb" ${(!itemToEdit?.sizes || itemToEdit.sizes.length === 0) && isEdit ? 'checked' : ''} class="rounded text-orange-600 focus:ring-orange-500">
-              <span>Prix unique (ignorer Sénior et Méga)</span>
-            </label>
+            <div>
+              <label class="block text-xs font-bold text-slate-700 mb-1">${t('field_item_desc', currentLang)}</label>
+              <textarea id="item-desc" rows="2" placeholder="Ex: Sauce tomate, mozzarella, viande kebab..." class="w-full px-3.5 py-2 rounded-xl border border-slate-200 focus:ring-2 focus:ring-orange-500 text-sm">${escapeHtml(draftDesc)}</textarea>
+            </div>
+
+            <!-- Mini Image Upload for Product -->
+            <div class="p-3 bg-slate-50 rounded-2xl border border-slate-200 flex items-center justify-between gap-3">
+              <div class="flex items-center gap-3 min-w-0">
+                <input type="file" id="item-img-file" accept="image/*" class="hidden">
+                ${draftImageUrl ? `
+                  <div class="relative group shrink-0">
+                    <img src="${escapeHtml(draftImageUrl)}" alt="Preview" class="w-14 h-14 rounded-xl object-cover border border-slate-200 shadow-sm">
+                    <button type="button" id="remove-item-img-btn" class="absolute -top-1 -right-1 bg-red-600 text-white rounded-full w-5 h-5 flex items-center justify-center text-xs font-bold shadow hover:bg-red-700">✕</button>
+                  </div>
+                ` : `
+                  <div class="w-14 h-14 rounded-xl bg-slate-200/80 border border-dashed border-slate-300 flex items-center justify-center text-slate-400 text-xl font-bold shrink-0">
+                    📷
+                  </div>
+                `}
+                <div class="min-w-0">
+                  <label class="block text-xs font-bold text-slate-800">${t('field_item_image', currentLang) || 'Mini image du produit :'}</label>
+                  <p class="text-[11px] text-slate-500 truncate">${draftImageUrl ? (currentLang === 'en' ? 'Image uploaded' : 'Image ajoutée') : (currentLang === 'en' ? 'Miniature displayed on POS' : 'Miniature affichée sur la caisse')}</p>
+                  <div id="item-img-upload-status" class="text-[11px] text-orange-600 font-semibold hidden mt-0.5"></div>
+                </div>
+              </div>
+              <button type="button" id="pick-item-img-btn" class="px-3 py-2 text-xs font-bold bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 rounded-xl transition-colors shadow-sm shrink-0">
+                ${draftImageUrl ? (currentLang === 'en' ? 'Change' : 'Changer') : (t('upload_image_btn', currentLang) || 'Choisir image')}
+              </button>
+            </div>
+
+            <!-- Interactive Variations / Formats Builder -->
+            <div class="p-3.5 bg-slate-50 rounded-2xl border border-slate-200 space-y-3">
+              <label class="block text-xs font-extrabold text-slate-800">${say('Prix et formats','Price and sizes')}</label>
+
+              <div class="space-y-2">
+                ${catalogEntriesByName(draftVariations).map(([idx, v]) => `
+                  <div data-var-row="${idx}" class="flex items-center gap-2 bg-white p-2 rounded-xl border border-slate-200">
+                    <input type="text" value="${escapeHtml(v.name)}" placeholder="Ex: Small, Seul, Normal..." class="var-name-input flex-1 min-w-0 px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs font-semibold focus:ring-2 focus:ring-orange-500">
+                    <div class="relative w-24 shrink-0">
+                      <input type="number" step="0.10" min="0" value="${escapeHtml(v.price)}" placeholder="0.00" class="var-price-input w-full pl-2.5 pr-6 py-1.5 rounded-lg border border-slate-200 text-xs font-bold text-right focus:ring-2 focus:ring-orange-500">
+                      <span class="absolute right-2 top-1/2 -translate-y-1/2 text-[11px] font-bold text-slate-400">€</span>
+                    </div>
+                    ${draftVariations.length > 1 ? `
+                      <button type="button" data-remove-var="${idx}" class="p-1.5 text-red-500 hover:bg-red-50 rounded-lg text-xs font-bold shrink-0" title="${t('delete', currentLang)}">✕</button>
+                    ` : ''}
+                  </div>
+                `).join('')}
+              </div>
+
+              <button type="button" id="add-variation-btn" class="w-full py-2 border border-dashed border-orange-300 hover:border-orange-500 bg-orange-50/50 hover:bg-orange-50 text-orange-700 rounded-xl text-xs font-bold transition-colors">
+                ${say('+ Ajouter un format','+ Add size')}
+              </button>
+            </div>
+
+            ${draftSecondaryVariation ? `<div class="p-3 border rounded-xl space-y-3">
+                <div class="flex items-start justify-between gap-2">
+                  <div>
+                    <label class="block text-xs font-extrabold text-slate-800">${t('secondary_variation_title', currentLang)}</label>
+                    <p class="text-[11px] text-slate-500">${t('secondary_variation_hint', currentLang)}</p>
+                  </div>
+                  <button type="button" id="remove-sec-var-btn" class="text-[11px] font-bold text-red-500 hover:text-red-700 shrink-0">✕ ${t('delete', currentLang)}</button>
+                </div>
+
+                <input type="text" id="sec-var-title" value="${escapeHtml(draftSecondaryVariation.title)}" placeholder="Ex: Formule, Menu, Pain..." class="w-full px-3 py-2 rounded-xl border border-purple-200 bg-white text-xs font-bold">
+
+                <div class="space-y-2">
+                  ${catalogEntriesByName(draftSecondaryVariation.options).map(([idx, v]) => `
+                    <div data-sec-var-row="${idx}" class="flex items-center gap-2 bg-white p-2 rounded-xl border border-purple-100">
+                      <input type="text" value="${escapeHtml(v.name)}" placeholder="Ex: Sandwich seul, Avec boisson..." class="sec-var-name-input flex-1 min-w-0 px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs font-semibold focus:ring-2 focus:ring-purple-500">
+                      <div class="relative w-24 shrink-0">
+                        <input type="number" step="0.10" min="0" value="${escapeHtml(v.price)}" placeholder="0.00" class="sec-var-price-input w-full pl-2 pr-7 py-1.5 rounded-lg border border-slate-200 text-xs font-bold text-right focus:ring-2 focus:ring-purple-500">
+                        <span class="absolute right-2 top-1/2 -translate-y-1/2 text-[10px] font-bold text-slate-400">+€</span>
+                      </div>
+                      ${draftSecondaryVariation.options.length > 1 ? `
+                        <button type="button" data-remove-sec-var="${idx}" class="p-1.5 text-red-500 hover:bg-red-50 rounded-lg text-xs font-bold shrink-0">✕</button>
+                      ` : ''}
+                    </div>
+                  `).join('')}
+                </div>
+
+                <button type="button" id="add-sec-var-opt-btn" class="w-full py-2 border border-dashed border-purple-300 hover:border-purple-500 bg-white hover:bg-purple-50 text-purple-700 rounded-xl text-xs font-bold transition-colors">
+                  ${t('add_variation', currentLang)}
+                </button>
+              </div>` : ''}
+            <div class="space-y-2">
+              ${draftSteps.map((step,sIdx) => `
+                <div data-step-card="${sIdx}" class="bg-white border rounded-xl p-3">
+                  <div class="flex items-center gap-2">
+                    ${variantImage(variants.find(g=>g.id===step.id)?.image_url,36)}
+                    <div class="flex-1 min-w-0"><b class="text-sm break-words">${escapeHtml(step.title)}</b>
+                    <p class="text-xs text-slate-500">${step.options.length} ${say('choix','choices')} · ${step.free_count} ${say('inclus','included')}</p></div>
+                    <button type="button" class="text-red-600 px-2 py-1 text-xs" data-remove-step="${sIdx}">${say('Retirer','Remove')}</button>
+                  </div>
+                  <details class="mt-1 text-xs"><summary class="text-orange-700 cursor-pointer font-bold py-1">${say('Personnaliser pour ce produit','Customize for this product')}</summary>
+                    <div class="space-y-2 pt-2">
+                      <div class="flex items-center gap-2">
+                        <span class="w-5 h-5 rounded-full bg-orange-100 text-orange-700 text-[10px] font-black flex items-center justify-center shrink-0">${sIdx + 1}</span>
+                        <input type="text" value="${escapeHtml(step.title)}" placeholder="Ex: Sauce, Frites, Suppléments, Boisson..." class="step-title-input flex-1 min-w-0 px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs font-bold focus:ring-2 focus:ring-orange-500">
+                      </div>
+
+                      <div class="flex flex-wrap items-center justify-between gap-2 text-[11px] bg-slate-50 px-2.5 py-1.5 rounded-lg border border-slate-100">
+                        <select class="step-type-select bg-white border border-slate-200 rounded-lg px-2 py-1 text-[11px] font-semibold text-slate-700">
+                          <option value="single" ${step.type === 'single' ? 'selected' : ''}>${t('step_single', currentLang)}</option>
+                          <option value="multiple" ${step.type === 'multiple' ? 'selected' : ''}>${t('step_multiple', currentLang)}</option>
+                        </select>
+                        <label class="flex items-center space-x-1.5 font-semibold text-slate-700 cursor-pointer">
+                          <input type="checkbox" class="step-req-cb rounded text-orange-600 focus:ring-orange-500" ${step.required ? 'checked' : ''}>
+                          <span>${t('step_required', currentLang)}</span>
+                        </label>
+                      </div>
+
+                      <!-- How many free included (no separate extra price input: uses each option's own price) -->
+                      <div class="flex items-center justify-between gap-3 bg-emerald-50/60 px-2.5 py-2 rounded-lg border border-emerald-200 text-[11px]">
+                        <label class="font-bold text-emerald-900">${t('step_free_count', currentLang)}</label>
+                        <input type="number" min="0" step="1" value="${escapeHtml(step.free_count ?? '0')}" class="step-free-input w-20 px-2 py-1 rounded-lg border border-emerald-200 bg-white text-xs font-black text-center">
+                      </div>
+
+                      <!-- Step Options -->
+                      <div class="space-y-1.5">
+                        ${catalogEntriesByName(step.options).map(([oIdx, opt]) => `
+                          <div data-opt-row="${oIdx}" class="flex items-center gap-1.5">
+                            ${variantImage(opt.image_url,26)}
+                            <input type="text" value="${escapeHtml(opt.name)}" placeholder="Ex: Algérienne, Grande frites..." class="opt-name-input flex-1 min-w-0 px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs">
+                            <label class="flex items-center gap-1 px-2 py-1.5 rounded-lg border border-slate-200 bg-slate-50 text-[10px] font-bold text-slate-700 cursor-pointer shrink-0" title="${currentLang === 'en' ? 'Include in free allowance' : 'Peut être inclus gratuitement'}">
+                              <input type="checkbox" class="opt-free-cb rounded text-emerald-600 focus:ring-emerald-500" ${opt.include_free !== false ? 'checked' : ''}>
+                              <span>${t('opt_include_free', currentLang)}</span>
+                            </label>
+                            <div class="relative w-20 shrink-0">
+                              <input type="number" step="0.10" min="0" value="${escapeHtml(opt.price)}" placeholder="0.00" class="opt-price-input w-full pl-1.5 pr-6 py-1.5 rounded-lg border border-slate-200 text-xs font-semibold text-right">
+                              <span class="absolute right-1.5 top-1/2 -translate-y-1/2 text-[10px] text-slate-400">€</span>
+                            </div>
+                            ${step.options.length > 1 ? `
+                              <button type="button" data-remove-opt="${sIdx}:${oIdx}" class="px-1.5 py-1 text-slate-400 hover:text-red-500 text-xs font-bold">✕</button>
+                            ` : ''}
+                          </div>
+                        `).join('')}
+                      </div>
+
+                      <button type="button" data-add-opt="${sIdx}" class="text-[11px] font-bold text-orange-600 hover:text-orange-700 hover:underline">
+                        ${t('add_option', currentLang)}
+                      </button>
+                    </div>
+                  </details>
+                </div>
+              `).join('')}
+              <button type="button" id="pick-variant" aria-expanded="false" class="w-full rounded-xl border border-dashed border-orange-400 bg-orange-50 text-orange-800 py-3 font-bold text-sm">
+                + ${draftSteps.length ? say('Ajouter une autre variante','Add another variant') : say('Ajouter une variante','Add variant')}
+              </button>
+              <div id="variant-picker" hidden class="rounded-xl border bg-white p-3 space-y-2">
+                <strong class="text-sm">${say('Sélectionner une variante','Select a variant')}</strong>
+                ${variantError ? escapeHtml(variantError) : !variants.length ? say('Créez un groupe dans l’onglet Variantes.','Create a group in the Variants tab.') : ''}
+                ${variants.map(v=>{
+                  const used=draftSteps.some(g=>g.id===v.id);
+                  return `<button type="button" data-use-group="${v.id}" ${used?'disabled':''} class="flex items-center w-full text-left gap-2 p-2 rounded-lg bg-slate-50 hover:bg-orange-50 disabled:opacity-50">
+                    ${variantImage(v.image_url,36)}<b class="flex-1 text-sm">${escapeHtml(v.title)}</b>
+                    <span class="text-xs">${v.template.options.length} ${say('choix','choices')}</span>
+                    <span class="font-bold text-orange-700">${used?'✓':'+'}</span></button>`;
+                }).join('')}
+              </div>
+            </div>
           </div>
 
-          <!-- Base Sauces -->
-          <div>
-            <label class="block text-xs font-bold text-slate-700 mb-1">Sauce de base au choix (optionnel)</label>
-            <input type="text" id="item-sauces" value="${(itemToEdit?.base_sauces || []).join(', ')}" placeholder="Ex: Sauce Tomate, Crème Fraîche" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:ring-2 focus:ring-orange-500 text-sm">
-            <span class="text-[10px] text-slate-400">Séparez par des virgules</span>
+          <div class="flex justify-end space-x-2 pt-3 border-t border-slate-100">
+            <button type="button" id="cancel-item-btn" class="px-4 py-2 text-xs font-bold text-slate-500 hover:text-slate-700">${t('cancel', currentLang)}</button>
+            <button type="button" id="save-item-btn" class="px-5 py-2.5 text-xs font-bold bg-orange-600 hover:bg-orange-700 text-white rounded-xl shadow-md shadow-orange-600/25">${t('save', currentLang)}</button>
           </div>
         </div>
+      `;
 
-        <div class="flex justify-end space-x-2 pt-3 border-t border-slate-100">
-          <button id="cancel-item-btn" class="px-4 py-2 text-xs font-bold text-slate-500 hover:text-slate-700">${t('cancel', currentLang)}</button>
-          <button id="save-item-btn" class="px-5 py-2.5 text-xs font-bold bg-orange-600 hover:bg-orange-700 text-white rounded-xl shadow-md shadow-orange-600/25">Enregistrer</button>
-        </div>
-      </div>
-    `;
+      modal.querySelector('#close-modal-x')?.addEventListener('click', () => modal.remove());
+      modal.querySelector('#cancel-item-btn')?.addEventListener('click', () => modal.remove());
 
-    document.body.appendChild(modal);
+      // Mini image upload event listeners
+      const imgInput = modal.querySelector('#item-img-file');
+      modal.querySelector('#pick-item-img-btn')?.addEventListener('click', () => imgInput?.click());
+      imgInput?.addEventListener('change', async (e) => {
+        const file = e.target.files?.[0];
+        if (!file) return;
+        syncTopFieldsFromDom();
+        const statusEl = modal.querySelector('#item-img-upload-status');
+        if (statusEl) {
+          statusEl.textContent = t('uploading_image', currentLang) || 'Envoi en cours...';
+          statusEl.classList.remove('hidden');
+        }
+        try {
+          draftImageUrl = await uploadImageFile(file, 'items');
+          renderModalBody();
+        } catch (err) {
+          alert(`Erreur d'envoi image : ${err.message || err}`);
+          if (statusEl) statusEl.classList.add('hidden');
+        }
+      });
+      modal.querySelector('#remove-item-img-btn')?.addEventListener('click', () => {
+        syncTopFieldsFromDom();
+        draftImageUrl = null;
+        renderModalBody();
+      });
 
-    modal.querySelector('#close-modal-x').addEventListener('click', () => modal.remove());
-    modal.querySelector('#cancel-item-btn').addEventListener('click', () => modal.remove());
+      modal.querySelector('#add-variation-btn')?.addEventListener('click', () => {
+        syncTopFieldsFromDom();
+        draftVariations.push({ name: '', price: '' });
+        renderModalBody();
+      });
 
-    modal.querySelector('#save-item-btn').addEventListener('click', async () => {
-      const name = modal.querySelector('#item-name').value.trim();
-      const catId = modal.querySelector('#item-cat').value;
-      const desc = modal.querySelector('#item-desc').value.trim();
-      const isSinglePrice = modal.querySelector('#single-price-cb').checked;
-      const pJunior = parseFloat(modal.querySelector('#price-junior').value) || 0;
-      const pSenior = parseFloat(modal.querySelector('#price-senior').value) || 0;
-      const pMega = parseFloat(modal.querySelector('#price-mega').value) || 0;
-      const rawSauces = modal.querySelector('#item-sauces').value.trim();
+      modal.querySelectorAll('[data-remove-var]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          syncTopFieldsFromDom();
+          const idx = Number(btn.getAttribute('data-remove-var'));
+          if (draftVariations.length > 1) {
+            draftVariations.splice(idx, 1);
+            renderModalBody();
+          }
+        });
+      });
 
-      if (!name) return alert('Veuillez renseigner un nom pour cet article.');
+      modal.querySelector('#remove-sec-var-btn')?.addEventListener('click', () => {
+        syncTopFieldsFromDom();
+        draftSecondaryVariation = null;
+        renderModalBody();
+      });
 
-      let sizes = [];
-      let basePrice = pJunior;
+      modal.querySelector('#add-sec-var-opt-btn')?.addEventListener('click', () => {
+        syncTopFieldsFromDom();
+        draftSecondaryVariation?.options.push({ name: '', price: '0' });
+        renderModalBody();
+      });
 
-      if (!isSinglePrice) {
-        sizes = [
-          { name: 'Junior', price: pJunior },
-          { name: 'Sénior', price: pSenior },
-          { name: 'Méga', price: pMega }
-        ];
-      }
+      modal.querySelectorAll('[data-remove-sec-var]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          syncTopFieldsFromDom();
+          const idx = Number(btn.getAttribute('data-remove-sec-var'));
+          if (draftSecondaryVariation && draftSecondaryVariation.options.length > 1) {
+            draftSecondaryVariation.options.splice(idx, 1);
+            renderModalBody();
+          }
+        });
+      });
 
-      let baseSauces = rawSauces ? rawSauces.split(',').map(s => s.trim()).filter(Boolean) : [];
-
-      const payload = {
-        store_id: store.id,
-        category_id: catId,
-        name: name,
-        description: desc || null,
-        price: basePrice,
-        sizes: sizes,
-        base_sauces: baseSauces,
-        is_available: true
+      const pick = modal.querySelector('#pick-variant');
+      const picker = modal.querySelector('#variant-picker');
+      pick.onclick = () => {
+        picker.hidden = !picker.hidden;
+        pick.setAttribute('aria-expanded', String(!picker.hidden));
+        if (!picker.hidden) picker.scrollIntoView({block:'nearest'});
       };
+      picker.querySelectorAll('[data-use-group]').forEach(button => {
+        button.onclick = () => {
+          const group = variants.find(v => v.id === button.dataset.useGroup);
+          if (!group || draftSteps.some(s => s.id === group.id)) return;
+          syncTopFieldsFromDom();
+          draftSteps.push(structuredClone(group.template));
+          renderModalBody();
+          modal.querySelector('#pick-variant').scrollIntoView({block:'center'});
+        };
+      });
+      modal.querySelectorAll('[data-remove-step]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          syncTopFieldsFromDom();
+          const sIdx = Number(btn.getAttribute('data-remove-step'));
+          draftSteps.splice(sIdx, 1);
+          renderModalBody();
+        });
+      });
 
-      if (isEdit) {
-        const { error } = await supabase
-          .from('restaurant_items')
-          .update(payload)
-          .eq('id', itemToEdit.id);
+      modal.querySelectorAll('[data-add-opt]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          syncTopFieldsFromDom();
+          const sIdx = Number(btn.getAttribute('data-add-opt'));
+          draftSteps[sIdx]?.options.push({ name: '', price: '0.50', include_free: true });
+          renderModalBody();
+        });
+      });
 
-        if (!error) {
-          modal.remove();
-          refreshMenuItems();
-        } else {
-          alert("Erreur lors de la modification de l'article.");
+      modal.querySelectorAll('[data-remove-opt]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          syncTopFieldsFromDom();
+          const [sIdx, oIdx] = btn.getAttribute('data-remove-opt').split(':').map(Number);
+          if (draftSteps[sIdx]?.options.length > 1) {
+            draftSteps[sIdx].options.splice(oIdx, 1);
+            renderModalBody();
+          }
+        });
+      });
+
+      modal.querySelector('#save-item-btn')?.addEventListener('click', async () => {
+        syncTopFieldsFromDom();
+        const name = draftName.trim();
+        const catId = draftCatId;
+        const desc = draftDesc.trim();
+
+        if (!name) return alert('Veuillez renseigner un nom pour cet article.');
+        if (!catId) return alert('Veuillez sélectionner une catégorie.');
+
+        const parsedVars = draftVariations
+          .map(v => ({ name: (v.name || '').trim(), price: parseFloat(v.price) }))
+          .filter(v => !isNaN(v.price) && v.price >= 0);
+
+        if (parsedVars.length === 0) {
+          return alert('Veuillez renseigner au moins un prix valide.');
         }
-      } else {
-        const { error } = await supabase
-          .from('restaurant_items')
-          .insert(payload);
 
-        if (!error) {
-          modal.remove();
-          refreshMenuItems();
+        let sizes = [];
+        let basePrice = parsedVars[0].price;
+
+        if (parsedVars.length === 1) {
+          const singleName = parsedVars[0].name;
+          if (singleName && !['standard', 'unique'].includes(singleName.toLowerCase())) {
+            sizes = [{ name: singleName, price: parsedVars[0].price }];
+          }
         } else {
-          alert("Erreur lors de l'enregistrement de l'article.");
+          sizes = parsedVars.map((v, i) => ({
+            name: v.name || `Format ${i + 1}`,
+            price: v.price
+          }));
+          basePrice = Math.min(...sizes.map(s => s.price));
         }
-      }
-    });
+
+        // Clean secondary_variation
+        let cleanSecondaryVariation = null;
+        if (draftSecondaryVariation) {
+          const secOpts = (draftSecondaryVariation.options || [])
+            .map(o => ({ name: (o.name || '').trim(), price: Math.max(0, parseFloat(o.price) || 0) }))
+            .filter(o => o.name.length > 0);
+          if (secOpts.length > 0) {
+            cleanSecondaryVariation = {
+              title: (draftSecondaryVariation.title || '').trim() || (currentLang === 'en' ? 'Formula' : 'Formule'),
+              options: secOpts
+            };
+          }
+        }
+
+        // Clean option_groups (steps)
+        const cleanOptionGroups = [];
+        for (const step of draftSteps) {
+          const title = (step.title || '').trim();
+          const cleanOpts = (step.options || [])
+            .map(o => ({
+              ...o,
+              name: (o.name || '').trim(),
+              price: Math.max(0, parseFloat(o.price) || 0),
+              include_free: o.include_free !== false
+            }))
+            .filter(o => o.name.length > 0);
+          if (new Set(cleanOpts.map(o=>o.name.toLowerCase())).size!==cleanOpts.length)
+            return alert(say('Nom de variante en double','Duplicate option name'));
+          if (title && cleanOpts.length > 0) {
+            const freeCount = Math.max(0, parseInt(step.free_count, 10) || 0);
+            const effectiveType = freeCount > 1 ? 'multiple' : (step.type === 'multiple' ? 'multiple' : 'single');
+            cleanOptionGroups.push({
+              id: step.id,
+              title,
+              type: effectiveType,
+              required: !!step.required,
+              free_count: freeCount,
+              options: cleanOpts
+            });
+          } else if ((title && cleanOpts.length === 0) || (!title && cleanOpts.length > 0)) {
+            return alert(currentLang === 'en'
+              ? 'Each step needs both a step title and at least one option name.'
+              : 'Chaque étape doit avoir un titre et au moins une option.');
+          }
+        }
+
+        const payload = {
+          store_id: store.id,
+          category_id: catId,
+          name: name,
+          description: desc || null,
+          image_url: draftImageUrl || null,
+          price: basePrice,
+          sizes: sizes,
+          secondary_variation: cleanSecondaryVariation,
+          base_sauces: [],
+          extras: [],
+          option_groups: cleanOptionGroups,
+          is_available: itemToEdit ? itemToEdit.is_available : true
+        };
+
+        if (isEdit) {
+          const { error } = await supabase
+            .from('restaurant_items')
+            .update(payload)
+            .eq('id', itemToEdit.id);
+
+          if (!error) {
+            modal.remove();
+            refreshMenuItems();
+          } else {
+            alert(`Erreur lors de la modification de l'article : ${error.message}`);
+          }
+        } else {
+          const { error } = await supabase
+            .from('restaurant_items')
+            .insert(payload);
+
+          if (!error) {
+            modal.remove();
+            refreshMenuItems();
+          } else {
+            alert(`Erreur lors de l'enregistrement de l'article : ${error.message}`);
+          }
+        }
+      });
+    }
+
+    modal.addEventListener('click', (e) => { if (e.target === modal) modal.remove(); });
+    document.body.appendChild(modal);
+    renderModalBody();
   }
 
-  // Helper for Printing Thermal Receipts, Z Reports, and Tax Certificates
-  function printElementContent(elementId, title) {
-    const el = document.getElementById(elementId);
-    if (!el) return;
-    const printWindow = window.open('', '_blank', 'width=450,height=650');
+  // Helper for Printing Thermal Receipts, Z Reports, and A4 Documents
+  function printHtmlContent(htmlContent, title, isThermal = true) {
+    const printWindow = window.open("", "_blank", isThermal ? "width=340,height=650" : "width=800,height=900");
     if (!printWindow) {
       alert("Veuillez autoriser les fenêtres pop-up pour imprimer le ticket.");
       return;
     }
+    const thermalStyles = `
+      @page { margin: 0; }
+      body {
+        box-sizing: border-box;
+        width: 100%;
+        max-width: 80mm;
+        margin: 0 auto;
+        padding: 0 4mm;
+        font: 15px/1.4 "Courier New", Courier, monospace;
+        color: #000;
+        background: #fff;
+        overflow-wrap: anywhere;
+      }
+      .center { text-align: center; }
+      .right { text-align: right; }
+      .bold { font-weight: bold; }
+      .uppercase { text-transform: uppercase; }
+      .sep { border-bottom: 1px dashed #000; margin: 5px 0; }
+      .row {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) max-content;
+        align-items: baseline;
+        column-gap: 2mm;
+        margin: 2px 0;
+        break-inside: avoid;
+      }
+      .row > span:last-child { white-space: nowrap; text-align: right; }
+      .pl-2 { padding-left: 6px; }
+    `;
+    const useRollSize = isThermal;
+    const rollStyles = `
+      body {
+        max-width: ${rollWidth}mm;
+        padding: 2mm ${rollWidth === 80 ? 4 : 3}mm 6mm;
+        font: 600 ${rollWidth === 80 ? 14 : 13}px/1.25 Arial, sans-serif;
+      }
+      .row { column-gap: 1mm; }
+      .row > span:first-child { min-width: 0; }
+    `;
+    const a4Styles = `
+      @page { size: A4; margin: 12mm; }
+      body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; font-size: 12px; line-height: 1.4; color: #000; margin: 0; }
+      .center { text-align: center; }
+      .right { text-align: right; }
+      .bold { font-weight: bold; }
+      .sep { border-bottom: 1px dashed #444; margin: 8px 0; }
+      .row { display: flex; justify-content: space-between; margin: 2px 0; }
+    `;
     printWindow.document.write(`
       <!DOCTYPE html>
       <html>
         <head>
           <title>${title}</title>
           <meta charset="utf-8">
-          <style>
-            body { font-family: -apple-system, BlinkMacSystemFont, "Courier New", Courier, monospace; font-size: 13px; line-height: 1.35; color: #000; margin: 15px; }
-            .center { text-align: center; }
-            .right { text-align: right; }
-            .bold { font-weight: bold; }
-            .sep { border-bottom: 1px dashed #444; margin: 8px 0; }
-            .row { display: flex; justify-content: space-between; margin: 2px 0; }
-            @media print { body { margin: 5mm; } }
-          </style>
+          <style>${isThermal ? thermalStyles : a4Styles}${useRollSize ? rollStyles : ""}</style>
         </head>
         <body>
-          ${el.innerHTML}
+          ${htmlContent}
           <script>
-            window.onload = function() {
+            window.onafterprint = function() {
+              if (${useRollSize}) setTimeout(() => window.close(), 1500);
+              else window.close();
+            };
+            window.onload = async function() {
+              if (${useRollSize}) {
+                // Measure at roll width after fonts settle. Keep the footer clear of the cutter.
+                await document.fonts.ready;
+                const height = Math.ceil(document.body.getBoundingClientRect().height * 25.4 / 96) + 2;
+                const page = document.createElement('style');
+                page.textContent = '@page { size: ${rollWidth}mm ' + height + 'mm; margin: 0; }';
+                document.head.appendChild(page);
+                await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+              }
+              window.focus();
               window.print();
-              setTimeout(() => window.close(), 1000);
             };
           <\/script>
         </body>
@@ -1792,19 +3968,156 @@ export function renderPosView(container, store, categories, items) {
     printWindow.document.close();
   }
 
+  function printElementContent(elementId, title) {
+    const el = document.getElementById(elementId);
+    if (!el) return;
+    const isThermal = elementId === "thermal-receipt-content" || elementId === "thermal-z-content";
+    printHtmlContent(el.innerHTML, title, isThermal);
+  }
+
+  function royalTicket(order, lines) {
+    const en = currentLang === 'en';
+    const mode = order.order_type;
+    const label = mode === 'takeaway' ? (en ? 'Pickup' : 'À emporter')
+      : mode === 'delivery' ? (en ? 'Delivery' : 'Livraison')
+      : mode === 'counter' ? (en ? 'Counter' : 'Comptoir') : (en ? 'Order' : 'Commande');
+    const date = new Date(order.created_at || Date.now());
+    const time = date.toLocaleTimeString('fr-FR', { timeZone: 'Europe/Paris', hour:'2-digit', minute:'2-digit' });
+    const day = date.toLocaleDateString('fr-FR', { timeZone: 'Europe/Paris' });
+    const pickup = mode === 'takeaway' && order.pickup_time;
+    const money = value => Number(value).toFixed(2) + ' €';
+    const groups = new Map();
+    let count = 0;
+    for (const line of lines) {
+      const name = line.name || line.item_name;
+      const matches = items.filter(item => line.item_id ? item.id === line.item_id : item.name === name);
+      const match = matches.find(item => line.selected_size && item.sizes?.some(size => size.name === line.selected_size))
+        || (matches.length === 1 ? matches[0] : null);
+      const group = categories.find(c => c.id === match?.category_id)?.name || 'Articles';
+      if (!groups.has(group)) groups.set(group, { count: 0, rows: [] });
+      const qty = Number(line.quantity || 1);
+      count += qty;
+      const section = groups.get(group);
+      section.count += qty;
+      section.rows.push(`<div class="rf-item">
+        <div class="rf-pair"><b>${qty}x ${escapeHtml(name)}</b><span>${money(line.total_price ?? line.unit_price * qty)}</span></div>
+        <div class="rf-options">${formatLineOptionsHtml(line)}</div>
+      </div>`);
+    }
+    const discount = Number(order.discount_amount || 0);
+    return `<style>
+      .rf-slip { color:#000; font:400 ${rollWidth === 80 ? 15 : 13}px/1.26 Arial,sans-serif; overflow-wrap:anywhere; }
+      .rf-slip .rf-head { text-align:center; font-weight:700; font-size:1.25em; }
+      .rf-slip svg { display:block; width:100%; margin:1.5mm 0; print-color-adjust:exact; -webkit-print-color-adjust:exact; }
+      .rf-slip .rf-num { font:bold 3.4em/1.08 Arial,sans-serif; letter-spacing:-.03em; margin:1mm 0; }
+      .rf-slip .rf-block { border-top:1px dashed #000; margin-top:2.5mm; padding-top:2mm; }
+      .rf-slip .rf-group { margin:2mm 0 1mm; text-transform:uppercase; font-size:.94em; }
+      .rf-slip .rf-pair { display:flex; justify-content:space-between; gap:1.5mm; align-items:baseline; }
+      .rf-slip .rf-pair > :first-child { min-width:0; }
+      .rf-slip .rf-pair > :last-child { white-space:nowrap; }
+      .rf-slip .rf-item { margin-bottom:1.5mm; break-inside:avoid; }
+      .rf-slip .rf-item + .rf-item,
+      .rf-slip .rf-item + .rf-group { border-top:1px solid #000; padding-top:1.5mm; }
+      .rf-slip .rf-group { break-after:avoid; }
+      .rf-slip .rf-options { padding-left:3mm; font-size:.95em; }
+      .rf-slip .rf-options div::before { content:"• "; }
+      .rf-slip .rf-options * { color:#000; }
+      .rf-slip .rf-total { font-weight:700; font-size:1.2em; }
+      .rf-slip .rf-foot { text-align:center; margin-top:2mm; font-weight:700; }
+    </style>
+    <div class="rf-slip">
+      <div class="rf-head">
+        ${escapeHtml(store.name || 'Royal Food')}
+        <svg viewBox="0 0 260 36" xmlns="http://www.w3.org/2000/svg"><rect width="260" height="36" fill="black"/><text x="130" y="26" text-anchor="middle" fill="white" font-size="23" font-weight="bold">${label}</text></svg>
+        <div class="rf-num">#${escapeHtml(displayOrderNumber(order).padStart(3,'0'))}</div>
+        ${pickup ? (en ? 'Collection time' : 'Heure de retrait') : (en ? 'Order time' : 'Heure de commande')}<br>${escapeHtml(pickup || time)}
+      </div>
+      ${order.notes ? `<div class="rf-block"><b>Notes</b> · ${escapeHtml(order.notes)}</div>` : ''}
+      <div class="rf-block">${Array.from(groups, ([name, group]) =>
+        `<div class="rf-group">${escapeHtml(name)} (${group.count})</div>${group.rows.join('')}`).join('')}</div>
+      <div class="rf-block">
+        <div class="rf-pair"><span>${en ? 'Items' : 'Nombre d’articles'}</span><b>${count}</b></div>
+        ${discount > 0 ? `<div class="rf-pair"><span>${en ? 'Subtotal' : 'Sous-total'}</span><span>${money(order.subtotal_price ?? Number(order.total_price) + discount)}</span></div>
+        <div class="rf-pair"><span>${escapeHtml(order.discount_name || (en ? 'Discount' : 'Remise'))}</span><span>−${money(discount)}</span></div>` : ''}
+        <div class="rf-pair rf-total"><span>Total</span><span>${money(order.total_price)}</span></div>
+      </div>
+      <div class="rf-block">${en ? 'Submitted' : 'Commande du'} ${day} · ${time}
+        ${order.customer_name && order.customer_name !== 'Comptoir' ? `<div>${en ? 'Customer' : 'Client'} : ${escapeHtml(order.customer_name)}</div>` : ''}
+      </div>
+      <div class="rf-block rf-foot">${en ? 'Thank you for your order!' : 'Merci pour votre commande !'}</div>
+    </div>`;
+  }
+
+  function buildThermalReceiptHtml(order, optItems = null) {
+    const orderLines = optItems || order.restaurant_order_items || [];
+    if (store.template_id === 1) return royalTicket(order, orderLines);
+    const totalTtc = Number(order.total_price || 0);
+    const orderDate = new Date(order.created_at || Date.now());
+    const formattedDate = orderDate.toLocaleDateString('fr-FR');
+    const formattedTime = orderDate.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+
+    return `
+            <div class="center bold text-base uppercase" style="font-size: 19px; letter-spacing: 0.5px;">${escapeHtml(store.name)}</div>
+            <div class="center text-[11px] text-slate-600" style="margin-top: 2px;">${formattedDate} - ${formattedTime}</div>
+            <div class="center bold text-sm" style="font-size: 17px; margin-top: 4px;">
+              ${currentLang === "en" ? "Order" : "Commande"} #${displayOrderNumber(order).padStart(3, '0')}
+            </div>
+            ${order.customer_name && order.customer_name !== 'Comptoir' ? `<div class="center bold" style="font-size: 15px; margin-top: 3px;">${escapeHtml(order.customer_name)}</div>` : ''}
+            <div class="sep"></div>
+
+            <!-- Items -->
+            ${orderLines.map(line => `
+              <div class="row">
+                <span class="bold">${line.quantity || 1}x ${escapeHtml(line.name || line.item_name)}</span>
+                <span class="bold">${Number(line.total_price || (line.unit_price * (line.quantity || 1))).toFixed(2)} €</span>
+              </div>
+              ${line.selected_size ? `<div class="text-[10px] text-slate-600 pl-2">- ${escapeHtml(line.selected_size)}</div>` : ""}
+              ${line.selected_secondary ? `<div class="text-[10px] text-slate-600 pl-2">- ${escapeHtml(line.selected_secondary)}</div>` : ""}
+              ${Array.isArray(line.selected_options) && line.selected_options.length > 0
+                ? line.selected_options.map(g => `<div class="text-[10px] text-slate-600 pl-2">- ${escapeHtml(g.step)}: ${(g.choices || []).map(c => escapeHtml(c.name)).join(", ")}${Number(g.extra_surcharge) > 0 ? ` (+${Number(g.extra_surcharge).toFixed(2)}€)` : ""}</div>`).join("")
+                : `
+                  ${line.selected_sauce ? `<div class="text-[10px] text-slate-600 pl-2">- Sauce: ${escapeHtml(line.selected_sauce)}</div>` : ""}
+                  ${Array.isArray(line.selected_extras) && line.selected_extras.length > 0 ? `<div class="text-[10px] text-slate-600 pl-2">- ${line.selected_extras.map(e => escapeHtml(e.name)).join(", ")}</div>` : ""}
+                `
+              }
+              ${line.notes ? `<div class="text-[10px] bold pl-2">* ${escapeHtml(line.notes)}</div>` : ""}
+            `).join("")}
+
+            <div class="sep"></div>
+
+            ${Number(order.discount_amount) > 0 ? `
+              <div class="row">
+                <span>${t("subtotal_label", currentLang)}</span>
+                <span>${Number(order.subtotal_price || (totalTtc + Number(order.discount_amount))).toFixed(2)} €</span>
+              </div>
+              <div class="row">
+                <span>${escapeHtml(order.discount_name || t("discount_apply", currentLang))}</span>
+                <span>-${Number(order.discount_amount).toFixed(2)} €</span>
+              </div>
+              <div class="sep"></div>
+            ` : ""}
+
+            <div class="row bold text-sm pt-0.5" style="font-size: 17px;">
+              <span>TOTAL</span>
+              <span>${totalTtc.toFixed(2)} €</span>
+            </div>
+            <div class="sep"></div>
+            <div class="center text-[11px]" style="margin-top: 6px;">
+              ${currentLang === "en" ? "Thank you for your order!" : "Merci pour votre commande !"}
+            </div>
+            <div style="border-bottom: 1px solid #000; margin: 10px 0 6px 0;"></div>
+    `;
+  }
+
+  function printThermalReceiptDirect(order, optItems = null) {
+    const html = buildThermalReceiptHtml(order, optItems);
+    printHtmlContent(html, `Ticket #${displayOrderNumber(order)}`, true);
+  }
+
   // Compliant French Restaurant Receipt (Note de restaurant)
   function openReceiptModal(order, optItems = null) {
     let modal = document.getElementById('receipt-modal');
     if (modal) modal.remove();
-
-    const orderLines = optItems || order.restaurant_order_items || [];
-    const totalTtc = Number(order.total_price || 0);
-    const totalHt = Number(order.total_ht || (totalTtc / 1.10));
-    const tva10 = Number(order.tva_10 || (totalTtc - totalHt));
-    const tva55 = Number(order.tva_5_5 || 0);
-    const orderDate = new Date(order.created_at || Date.now());
-    const formattedDate = orderDate.toLocaleDateString('fr-FR');
-    const formattedTime = orderDate.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
 
     modal = document.createElement('div');
     modal.id = 'receipt-modal';
@@ -1815,75 +4128,15 @@ export function renderPosView(container, store, categories, items) {
         <div class="flex justify-between items-center pb-2 border-b border-slate-100 shrink-0">
           <div class="flex items-center space-x-2">
             <span class="text-base">🧾</span>
-            <h3 class="font-black text-slate-900 text-sm">Note de Restaurant #${order.order_number}</h3>
+            <h3 class="font-black text-slate-900 text-sm">Note de Restaurant #${displayOrderNumber(order)}</h3>
           </div>
           <button id="close-receipt-modal" class="p-1 text-slate-400 hover:text-slate-600">✕</button>
         </div>
 
-        <!-- Thermal Receipt Container -->
+        <!-- Thermal Receipt Container (Clean Order Details) -->
         <div class="flex-1 overflow-y-auto my-3 bg-slate-50 p-4 rounded-2xl border border-slate-200">
-          <div id="thermal-receipt-content" class="font-mono text-xs leading-relaxed text-slate-800">
-            <div class="center bold text-sm uppercase">${store.name}</div>
-            <div class="center text-[11px] text-slate-600">${store.address}</div>
-            <div class="center text-[11px] text-slate-600">${store.city}</div>
-            <div class="center text-[10px] text-slate-500">Tél: ${store.phone} • SIRET: 928 345 812 00018</div>
-            <div class="sep"></div>
-
-            <div class="row">
-              <span>${currentLang === 'en' ? 'Receipt' : 'Ticket'}: #${order.order_number}</span>
-              <span>${formattedDate} ${formattedTime}</span>
-            </div>
-            <div class="row">
-              <span>${currentLang === 'en' ? 'Customer' : 'Client'}: ${order.customer_name || (currentLang === 'en' ? 'Counter' : 'Comptoir')}</span>
-              <span>${currentLang === 'en' ? 'Server' : 'Caissier'}: ${order.staff_name || currentStaff?.name || t('role_cashier', currentLang)}</span>
-            </div>
-            <div class="row">
-              <span>${currentLang === 'en' ? 'Method' : 'Mode'}: ${order.payment_method === 'card' ? (currentLang === 'en' ? 'CARD (TERMINAL)' : 'CARTE BANCAIRE (TPE)') : (currentLang === 'en' ? 'CASH' : 'ESPÈCES')}</span>
-              <span class="bold">${currentLang === 'en' ? 'PAID' : 'PAYÉ'}</span>
-            </div>
-            <div class="sep"></div>
-
-            <!-- Items -->
-            ${orderLines.map(line => `
-              <div class="row">
-                <span class="bold">${line.quantity || 1}x ${line.name || line.item_name}</span>
-                <span class="bold">${Number(line.total_price || (line.unit_price * (line.quantity || 1))).toFixed(2)} €</span>
-              </div>
-              ${line.selected_size ? `<div class="text-[10px] text-slate-500 pl-2">Format: ${line.selected_size}</div>` : ''}
-              ${line.selected_sauce ? `<div class="text-[10px] text-slate-500 pl-2">Sauce: ${line.selected_sauce}</div>` : ''}
-            `).join('')}
-
-            <div class="sep"></div>
-
-            <!-- VAT Details -->
-            <div class="row">
-              <span>${t('total_ht', currentLang)}</span>
-              <span>${totalHt.toFixed(2)} €</span>
-            </div>
-            <div class="row">
-              <span>${t('tva_10', currentLang)}</span>
-              <span>${tva10.toFixed(2)} €</span>
-            </div>
-            ${tva55 > 0 ? `
-              <div class="row">
-                <span>${t('tva_55', currentLang)}</span>
-                <span>${tva55.toFixed(2)} €</span>
-              </div>
-            ` : ''}
-            <div class="sep"></div>
-            <div class="row bold text-sm pt-0.5">
-              <span>${t('total_ttc', currentLang)}</span>
-              <span>${totalTtc.toFixed(2)} €</span>
-            </div>
-            <div class="sep"></div>
-
-            <!-- Security Hash -->
-            <div class="text-[9px] text-slate-400 break-all text-center">
-              ${t('receipt_seal', currentLang)} ${order.signature_hash ? order.signature_hash.substring(0, 24) + '...' : 'SCELLEMENT_ACTIF'}
-            </div>
-            <div class="center text-[9px] text-slate-500 mt-1">
-              ${t('receipt_legal', currentLang)}
-            </div>
+          <div id="thermal-receipt-content" class="font-mono text-xs leading-relaxed text-slate-900"> 
+            ${buildThermalReceiptHtml(order, optItems)}
           </div>
         </div>
 
@@ -1904,7 +4157,7 @@ export function renderPosView(container, store, categories, items) {
     modal.querySelector('#close-receipt-modal')?.addEventListener('click', () => modal.remove());
     modal.querySelector('#close-receipt-btn-2')?.addEventListener('click', () => modal.remove());
     modal.querySelector('#print-receipt-btn')?.addEventListener('click', () => {
-      printElementContent('thermal-receipt-content', `Note_${order.order_number}_${store.slug}`);
+      printElementContent('thermal-receipt-content', `Note_${displayOrderNumber(order)}_${store.slug}`);
     });
   }
 
@@ -1933,9 +4186,10 @@ export function renderPosView(container, store, categories, items) {
 
         <div class="flex-1 overflow-y-auto my-3 bg-slate-50 p-4 rounded-2xl border border-slate-200">
           <div id="thermal-z-content" class="font-mono text-xs leading-relaxed text-slate-800">
+            ${(isTestMode || z.is_test) ? `<div class="center bold text-[11px] bg-amber-100 text-amber-900 py-1 mb-2 rounded">*** SIMULATION TEST - NON FISCAL ***</div>` : ''}
             <div class="center bold text-sm uppercase">${store.name}</div>
             <div class="center text-[11px] text-slate-600">${store.address}, ${store.city}</div>
-            <div class="center text-[10px] text-slate-500">SIRET: 928 345 812 00018</div>
+            <div class="center text-[10px] text-slate-500">SIRET: ${royalFood ? '928 345 812 00018' : '—'}</div>
             <div class="sep"></div>
             <div class="center bold text-sm">*** ${t('z_report_num', currentLang, zNum)} ***</div>
             <div class="center text-[10px] text-slate-500">Clôture journalière inaltérable</div>
@@ -2058,7 +4312,7 @@ export function renderPosView(container, store, categories, items) {
                 <strong>Représentant légal :</strong> Bisma KASHIF, Président de SAS<br>
                 <strong>Nom du logiciel :</strong> Allonssy Restaurant POS<br>
                 <strong>Version certifiée :</strong> 1.0.0 (Web Cloud Architecture)<br>
-                <strong>Date de mise sur le marché :</strong> 22 Novembre 2026
+                <strong>Date de mise sur le marché :</strong> ${royalFood ? '22 Novembre 2026' : '—'}
               </p>
               
               <div class="p-3 bg-slate-50 rounded-xl border border-slate-200 my-2">
@@ -2093,8 +4347,8 @@ export function renderPosView(container, store, categories, items) {
                 <strong>Établissement exploitant :</strong> ${store.name}<br>
                 <strong>Adresse d'exploitation :</strong> ${store.address}, ${store.city}<br>
                 <strong>Sous-domaine sécurisé :</strong> ${store.slug}.allonssy.com<br>
-                <strong>Numéro SIRET client :</strong> 928 345 812 00018<br>
-                <strong>Date de début d'utilisation :</strong> 22 Novembre 2026
+                <strong>Numéro SIRET client :</strong> ${royalFood ? '928 345 812 00018' : '—'}<br>
+                <strong>Date de début d'utilisation :</strong> ${royalFood ? '22 Novembre 2026' : '—'}
               </p>
               
               <div class="p-3 bg-amber-50/60 rounded-xl border border-amber-200 text-[10px] text-slate-700 space-y-1">
@@ -2241,10 +4495,13 @@ export function renderPosView(container, store, categories, items) {
     });
   }
 
-  // Initial execution
-  if (!isUnlocked) {
-    renderPinLock();
-  } else {
-    initPos();
+  if (demo) { isUnlocked = true; return initPos(); }
+  if(store.is_test_mode||supabase.liveOwner){
+    return restoreOwnerSession().then(ok=>{
+      if(!ok){container.textContent='Accès refusé · Access denied';return;}
+      isUnlocked=true;
+      return initPos();
+    });
   }
+  renderPinLock();
 }

@@ -7,7 +7,7 @@ generates ready-to-use marketing packs for:
   2. Instagram (Feed captions, carousel copy, story ideas & Essonne hashtag sets)
   3. TikTok (Viral 15-30s short-form video scripts with hooks, visual cues & sound ideas)
 
-Emails the daily pack to kashif@tradister.com and ali.kashifmalik@gmail.com,
+Emails the daily pack to kashif@tradister.com and kashif@tradister.com,
 AND publishes a mobile-friendly 1-tap dashboard at /var/www/local_social_web/social_briefing.html!
 """
 from __future__ import annotations
@@ -33,7 +33,7 @@ BASE_URL = "https://app.allonssy.com"
 RECIPIENTS = [
     r.strip() for r in os.environ.get(
         "ALERT_EMAIL_TO",
-        "kashif@tradister.com,ali.kashifmalik@gmail.com"
+        "kashif@tradister.com"
     ).split(",") if r.strip()
 ]
 
@@ -634,6 +634,7 @@ def render_web_dashboard(fb_posts: list[dict], ig_pack: list[dict], tiktok_pack:
           <a href="/plan.html" target="_blank" class="btn btn-fb" style="background:#1E40AF;">🗺️ Plan &amp; Statut Complet (CET)</a>
           <a href="/growth_stats.html" target="_blank" class="btn btn-fb" style="background:#0F766E;">📊 Tracker Croissance &amp; Trafic</a>
           <a href="/go.html" target="_blank" class="btn btn-ig">🔗 Page Link-in-Bio (/go.html)</a>
+          <a href="https://www.tiktok.com/@allonssy8" target="_blank" class="btn btn-tt" style="background:#111827;">🎵 TikTok @allonssy8</a>
           <a href="/actualites.html" target="_blank" class="btn btn-secondary">📰 Portail Actu 91</a>
         </div>
       </div>
@@ -697,7 +698,7 @@ def send_email(fb_posts: list[dict], ig_pack: list[dict], tiktok_pack: list[dict
         return
 
     today_str = datetime.now().strftime("%d/%m/%Y")
-    subject = f"📣 Vos publications Facebook, Instagram, TikTok & Stats du jour ({today_str})"
+    subject = f"📣 Vos publications Facebook, Instagram & Stats du jour ({today_str})"
     dashboard_url = f"{BASE_URL}/social_briefing.html"
 
     # Load live growth stats snapshot if available
@@ -720,7 +721,8 @@ def send_email(fb_posts: list[dict], ig_pack: list[dict], tiktok_pack: list[dict
 
     videos_html = f"""
     <div style="background: #111827; color: #ffffff; border-radius: 12px; padding: 16px; margin: 18px 0; text-align: center;">
-      <div style="font-weight: bold; font-size: 15px; margin-bottom: 10px;">🎬 Vidéos Verticales 9:16 Prêtes pour TikTok &amp; Instagram Reels</div>
+      <div style="font-weight: bold; font-size: 15px; margin-bottom: 6px;">🎬 Vidéos Verticales 9:16 pour Instagram Reels &amp; Shorts</div>
+      <div style="font-size: 12px; color: #9CA3AF; margin-bottom: 10px;">(TikTok @allonssy8 est publié automatiquement via Buffer — rien à poster manuellement sur TikTok)</div>
       <a href="{BASE_URL}/social_assets/reel_bonplan.mp4" style="display:inline-block;background:#F59E0B;color:#ffffff;text-decoration:none;padding:9px 16px;border-radius:8px;font-weight:bold;font-size:13px;margin:4px;">⬇️ Vidéo Bon Plan (.mp4)</a>
       <a href="{BASE_URL}/social_assets/reel_actu.mp4" style="display:inline-block;background:#DC2626;color:#ffffff;text-decoration:none;padding:9px 16px;border-radius:8px;font-weight:bold;font-size:13px;margin:4px;">⬇️ Vidéo Actu 91 (.mp4)</a>
     </div>
@@ -757,25 +759,13 @@ def send_email(fb_posts: list[dict], ig_pack: list[dict], tiktok_pack: list[dict
         </div>
         """
 
-    tt_html = ""
-    for i, p in enumerate(tiktok_pack, 1):
-        tt_html += f"""
-        <div style="background: #ffffff; border: 1px solid #E5E7EB; border-radius: 12px; padding: 18px; margin-bottom: 20px;">
-          <h4 style="margin: 0 0 10px; color: #111827; font-size: 16px;">🎵 {p['title']}</h4>
-          <p style="font-size: 13px; margin: 4px 0;"><b>🎯 Hook :</b> <span style="color: #E11D48;">{html.escape(p['hook'])}</span></p>
-          <p style="font-size: 13px; margin: 4px 0;"><b>💬 Script :</b></p>
-          <pre style="background: #F9FAFB; padding: 12px; border-radius: 8px; font-family: inherit; font-size: 13px; white-space: pre-wrap; line-height: 1.5; color: #1F2937;">{html.escape(p['dialogue'])}</pre>
-          <p style="font-size: 12px; color: #6B7280; margin: 4px 0;"><b>🎶 Son :</b> {html.escape(p['sound'])} | <b>🏷️</b> {html.escape(p['hashtags'])}</p>
-        </div>
-        """
-
     full_html = f"""<!DOCTYPE html>
 <html>
 <body style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; background-color: #F3F4F6; padding: 20px; color: #111827;">
   <div style="max-width: 680px; margin: 0 auto;">
     <div style="background: #0F766E; padding: 24px; border-radius: 16px 16px 0 0; color: #ffffff; text-align: center;">
       <h2 style="margin: 0; font-size: 22px;">📱 Vos Publications Réseaux Sociaux du Jour</h2>
-      <p style="margin: 6px 0 0; opacity: 0.9; font-size: 14px;">Facebook • Instagram • TikTok • Ris-Orangis, Grigny & Évry</p>
+      <p style="margin: 6px 0 0; opacity: 0.9; font-size: 14px;">Facebook • Instagram • Ris-Orangis, Grigny & Évry</p>
     </div>
     
     <div style="background: #F8F9FA; padding: 24px; border-radius: 0 0 16px 16px;">
@@ -802,9 +792,6 @@ def send_email(fb_posts: list[dict], ig_pack: list[dict], tiktok_pack: list[dict
 
       <h3 style="color: #DB2777; margin-top: 28px; border-bottom: 2px solid #E5E7EB; padding-bottom: 8px;">📸 Posts & Stories Instagram</h3>
       {ig_html}
-
-      <h3 style="color: #111827; margin-top: 28px; border-bottom: 2px solid #E5E7EB; padding-bottom: 8px;">🎵 Scripts Vidéos Courtes TikTok</h3>
-      {tt_html}
 
       <div style="background: #E5E7EB; padding: 14px; border-radius: 10px; font-size: 13px; color: #4B5563; text-align: center; margin-top: 24px;">
         Allonssy Marketing Copilot • Grand Paris Sud

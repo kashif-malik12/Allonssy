@@ -1,0 +1,72 @@
+          <div id="muse-panel" onclick="event.stopPropagation()" style="border-top:1px solid #475569;padding-top:10px;margin-top:10px">
+            <div class="tile-kpis" style="align-items:center;gap:8px;flex-wrap:wrap;padding:7px 9px">
+              <strong aria-live="polite" id="muse-status">Muse IA · Vérification…</strong>
+              <button type="button" disabled id="muse-toggle">Activer</button>
+            </div>
+            <div class="tile-sub">Allonssy uniquement · Publications, commentaires et mentions J’aime</div>
+            <details style="font-size:.8rem;line-height:1.55;cursor:auto">
+              <summary style="cursor:pointer">Connexion à Muse</summary>
+              <p>Serveur MCP · HTTP avec jeton Bearer</p>
+              <code style="overflow-wrap:anywhere;user-select:all">https://app.allonssy.com/muse/mcp</code>
+              <p id="muse-key-state"></p>
+              <button type="button" id="muse-rotate" disabled>Créer une clé</button>
+              <button type="button" id="muse-revoke" disabled>Révoquer</button>
+              <p id="muse-hint" aria-live="polite"></p>
+              <input id="muse-secret" hidden readonly type="password" autocomplete="off" aria-label="Clé temporairement affichée" style="width:95%">
+              <button type="button" id="muse-copy" hidden>Copier la clé</button>
+              <p>Limites sur 24 h · 3 publications, 10 commentaires et 20 mentions J’aime. La clé seule ne déclenche aucune action. Configurez la tâche dans Muse.</p>
+            </details>
+            <style>#muse-panel button{cursor:pointer;border:1px solid #475569;border-radius:7px;background:#243244;color:white;padding:8px 12px;font:inherit;font-weight:700}#muse-panel button:disabled{opacity:.55;cursor:default}</style>
+          </div>
+          <script>
+          (() => {
+            const el = name => document.getElementById('muse-'+name);
+            const toggle=el('toggle'),rotate=el('rotate'),revoke=el('revoke'),label=el('status');
+            let enabled,configured,busy=false,timer;
+            function clearKey(){
+              el('secret').value='';
+              el('secret').hidden=el('copy').hidden=true;
+              el('hint').textContent='';
+              clearTimeout(timer);
+            }
+            async function sync(action='status'){
+              if(busy)return;
+              busy=toggle.disabled=rotate.disabled=revoke.disabled=true;
+              try {
+                const r=await fetch('/api/allonssy/muse',{method:'POST',cache:'no-store',signal:AbortSignal.timeout(10000),
+                  headers:{'Content-Type':'application/json'},body:JSON.stringify({action,enabled:!enabled})});
+                if(!r.ok)throw Error();
+                const data=await r.json();
+                if(typeof data.enabled!=='boolean'||typeof data.configured!=='boolean')throw Error();
+                enabled=data.enabled; configured=data.configured;
+                label.textContent=enabled?'Muse IA · Activée':'Muse IA · Arrêtée';
+                label.style.color=enabled?'#6ee7b7':'#cbd5e1';
+                toggle.textContent=enabled?'Arrêter':'Activer';
+                toggle.style.background=enabled?'#71363e':'#065f46';
+                toggle.disabled=!configured&&!enabled;
+                rotate.disabled=false; revoke.disabled=!configured;
+                rotate.textContent=configured?'Remplacer la clé':'Créer une clé';
+                el('key-state').textContent=configured?'Clé créée. La connexion à Muse reste à vérifier dans Muse.':'Créez une clé avant d’activer Muse.';
+                if(!configured||data.token)clearKey();
+                if(data.token){
+                  el('secret').value=data.token;
+                  el('secret').hidden=el('copy').hidden=false;
+                  el('hint').textContent='Copiez la clé sous 2 minutes dans le champ sécurisé de Muse. Ne la collez pas dans une conversation.';
+                  timer=setTimeout(clearKey,120000);
+                }
+              }catch{
+                enabled=undefined;label.textContent='Muse IA · État indisponible';
+                toggle.textContent='Réessayer';toggle.disabled=false;
+              }finally{busy=false}
+            }
+            toggle.onclick=()=>sync(enabled===undefined?'status':'set');
+            rotate.onclick=()=>{if(!configured||confirm('Remplacer la clé et arrêter Muse ?'))sync('rotate')};
+            revoke.onclick=()=>{if(confirm('Révoquer la clé et arrêter Muse ?'))sync('revoke')};
+            el('copy').onclick=async()=>{try{await navigator.clipboard.writeText(el('secret').value);el('hint').textContent='Clé copiée.'}catch{el('secret').type='text';el('secret').select()}};
+            window.addEventListener('pagehide',clearKey);
+            document.addEventListener('visibilitychange',()=>{if(!document.hidden)sync()});
+            setInterval(()=>{if(!document.hidden)sync()},60000);
+            sync();
+          })();
+          </script>
+

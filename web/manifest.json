@@ -1,11 +1,11 @@
 {
-    "name": "Allonssy! Local Social Network",
+    "name": "Allonssy — Le réseau de votre quartier",
     "short_name": "Allonssy!",
-    "start_url": ".",
+    "start_url": "/feed",
     "display": "standalone",
     "background_color": "#0175C2",
     "theme_color": "#0175C2",
-    "description": "Allonssy! Local Social Network.",
+    "description": "Allonssy — Le réseau de votre quartier.",
     "orientation": "portrait-primary",
     "prefer_related_applications": false,
     "icons": [
