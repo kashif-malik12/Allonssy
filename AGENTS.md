@@ -6,7 +6,8 @@ Read [permanent rules](NOTES.md) first, then [product scope](PROJECT.md) and the
 
 **Workspace split (2026-12-24):**
 - **`home-web:/home/deploy/projects/allonssy/`** is the full **server-only Git repo** (`git@github-push:kashif-malik12/Allonssy.git`, `main`) for all non-Flutter components: `restaurant_web/`, `professional_web/`, `supabase/`, `muse/`, `marketing/`, `docs/`, `play_store_assets/`, and `output/` / `backups_external/`.
-- **`F:\Dev Projects\Allonssy\`** uses **Git sparse-checkout (`--cone`)** and keeps **only the Flutter app** local (`lib/`, `android/`, `ios/`, `linux/`, `macos/`, `windows/`, `web/`, `assets/`, `test/`, `scripts/` for `build_web.sh`, plus root config and guides).
+- **`F:\Dev Projects\Allonssy\web\`** holds **only a lightweight `AGENTS.md` pointer** to this server repo (all 4 canonical docs live here on `home-web`).
+- **`F:\Dev Projects\Allonssy\app\`** is the **Flutter app checkout** (Git sparse-checkout `--no-cone`: `lib/`, `android/`, `ios/`, `linux/`, `macos/`, `windows/`, `web/`, `assets/`, `test/`, `scripts/` for `build_web.sh`, plus root config files).
 
 `lib/app/router.dart` separates guest browsing, authentication, onboarding and admin routes. Follow a public listing into `lib/screens/` and `lib/services/post_service.dart`. Check `lib/features/chat`, `report_service.dart` and `user_block_service.dart` before changing contact or moderation behavior. Review Supabase policies and the relevant migration on `home-web` alongside any Flutter change.
 
