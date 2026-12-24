@@ -1,28 +1,16 @@
-# Allonssy (`local_social`) — Single Source of Truth (`AGENTS.md`)
+# Allonssy engineering guide
 
-> **STRICT RULE FOR ALL AI MODELS (Antigravity, Codex, Claude, Gemini, etc.):**
-> - **Use ONLY `AGENTS.md`** for all project instructions, architecture, plans, notes, and updates.
-> - **Do NOT create any new `.md` files** in this repository (`NOTES.md` is only the pointer/rules file).
-> - **Local-first workflow (Git + Deploy):** Make and verify all updates locally in `F:\Dev Projects\Allonssy\` first. Do **not** push to `main` or deploy to `home-web` until tested and explicitly approved.
+Read [permanent rules](NOTES.md) first, then [product scope](PROJECT.md) and the latest [changes](DECISIONS.md). Preserve manual notes. Update product and engineering guides on request.
 
-**Last updated:** `2026-12-21` · **Version:** `1.3.3+11` · **Local root:** `F:\Dev Projects\Allonssy\` · **GitHub:** `https://github.com/kashif-malik12/Allonssy.git` (`main`) · **Status:** **LIVE (App + Web)**
+## Follow a resident or merchant action
 
----
+Use the PC checkout for current source. `lib/app/router.dart` separates guest browsing, authentication, onboarding and admin routes. Follow a public listing into `lib/screens/` and `lib/services/post_service.dart`. Check `lib/features/chat`, `report_service.dart` and `user_block_service.dart` before changing contact or moderation behavior. Review Supabase policies and the relevant migration alongside any Flutter change.
 
-## 1. Project Overview
-- **App Name:** **Allonssy** (internal package: `local_social`, Android bundle/namespace: `com.allonssy.app`)
-- **Concept:** Hyperlocal community social network, zero-commission marketplace, local service/gig directory, food ads, and multi-tenant restaurant/professional web storefronts & POS (centered on Grand Paris Sud: Ris-Orangis, Évry, Grigny).
-- **Platforms:**
-  - **Android** (`com.allonssy.app`, Google Play; `version: 1.3.3+11` in `pubspec.yaml` & `lib/core/config/app_version.dart`).
-  - **Web** (`https://app.allonssy.com`, `https://royalfood.allonssy.com`, `https://*.allonssy.com`, `https://pro-*.allonssy.com`).
-  - **iOS** (prepared; `web/.well-known/apple-app-site-association` present).
-- **Access Model:** Supports **guest browsing** for public routes (`/feed`, `/search`, `/marketplace`, `/gigs`, `/restaurants`, `/businesses`, `/foods`, `/p/:id`, `/post/:id` and SEO aliases `/actu/`, `/bonplan/`, `/entraide/`) plus authenticated onboarding (`/complete-profile` → `/feed-setup`) and admin routes (`/adminlive`, `/admin/review`, gated by `profiles.is_admin = true`).
-- **Languages:** Bilingual **French (`fr`)** (default) and **English (`en`)** via `lib/core/localization/app_locale_controller.dart`, `app_localizations.dart`, and `browser_language*.dart`.
-- **Operating Entity:** Tradister SASU (France).
+`web/accueil.html`, `web/go.html` and `web/merchants/index.html` lead into the app. Professional sites use `professional_web/{site,client,themes}.js`. Restaurant sites use `restaurant_web/src/{main,storefront,menu_view,pos_view,supabase}.js`. Trace tenant selection and privileges before touching a menu, private session or POS. Exercise two different stores and a guest URL in a test environment.
 
----
+The older `home-web:/home/deploy/projects/allonssy` snapshot is separate from `/var/www/local_social_web`. Do not equate its manifest with the published build. `web/plan.html` is a marketing plan. Cross-check scheduled actions against active jobs before making operational claims.
 
-## 2. Tech Stack & Live Infrastructure (`home-web` / `web-hosting-01`)
+## Tech Stack & Live Infrastructure (`home-web` / `web-hosting-01`)
 - **Frontend (App + Main Web):** Flutter 3.x / Dart (`^3.10.3`), Riverpod (`^2.5.1`), GoRouter (`^14.2.0`, `StatefulShellRoute.indexedStack`), `supabase_flutter` (`^2.6.0`), `firebase_core` / `firebase_messaging`, `flutter_local_notifications`, `google_sign_in`, `video_player`, `youtube_player_iframe`, `ffmpeg_kit_flutter_new`, `flutter_image_compress`, `emoji_picker_flutter`.
 - **Web Storefronts / POS (Synced from `home-web` on `2026-12-21`):**
   - `restaurant_web/` — Vite (`^6.2.0`) + `@supabase/supabase-js` (`^2.49.1`) multi-tenant Restaurant storefront & POS (`base: './'`, `dist/`, `.pos-build/`, `public/`, `src/`). Supports tenant subdomains (`*.allonssy.com`) and isolated demo previews (`web-preview.allonssy.com`, `pos-preview.allonssy.com` with paired `#demo=` and `#guest=` links).
@@ -41,9 +29,7 @@
   - Crawler OpenGraph previews → `/home/deploy/bin/seo_prerender.py` (`127.0.0.1:8088`)
 - **Control Room Docs:** `F:\Dev Projects\Home-Web-Ops\AGENTS.md` (read before server/Caddy/Docker changes).
 
----
-
-## 3. Codebase Map
+## Codebase Map
 - `lib/main.dart`, `lib/app/` — App entry, MaterialApp themes, `router.dart` (GoRouter + auth/onboarding/admin guards + slug UUID extraction), `chat_singletons.dart`, `go_router_refresh_stream.dart`.
 - `lib/core/` — Auth (`release_auth_storage*.dart`), config (`app_version.dart`, `firebase_web_config.dart`, untracked `env.dart`), localization (`app_language.dart`, `app_locale_controller.dart`, `app_localizations.dart`, `browser_language*.dart`), platform helpers (image/video/info IO & web stubs), categories (`business`, `food`, `market`, `restaurant`, `service`), `item_condition.dart`, `post_types.dart`, `create_post_launcher.dart`, `youtube_utils.dart`.
 - `lib/features/`
@@ -65,9 +51,7 @@
 - `scripts/` — `build_web.sh`, `retire_flutter_worker.js`, `backup_supabase_vps.sh`, `backup_to_cloudflare_r2.sh`, `backup_to_github_vault.sh`, `sync_backups_from_vps.ps1`, `seo_prerender.py`, `generate_seo_sitemap.py`, `generate_news_portal.py`, `generate_growth_stats.py`, `generate_daily_reel.py`, `daily_executive_summary.py`, `daily_server_summary.py`, `daily_post_publisher.py`, `daily_social_growth_dispatcher.py`, `live_news_publisher.py`, `meta_auto_publisher.py`, `tiktok_buffer_publisher.py`, `notify_new_posts.py`, `monitor_vps_health.sh`, `critical_server_alert.py`, `audit_and_polish_catalog.py`, `test_trust_safety.py`, `supabase-cli.ps1`, `Caddyfile.vps`, `install_rclone.sh`, `seeding/`.
 - `backups_external/` (gitignored) — Legal/NF525 French POS fiscal archives (`fiscal_archives/2026-11/`, `DOSSIER_TECHNIQUE_CONFORMITE_POS.md` — **DO NOT DELETE**), `latest/` DB/config/storage dump, and synced `tradister/` folders.
 
----
-
-## 4. Critical Engineering & Release Rules
+## Critical Engineering & Release Rules
 - **Git & Deploy Workflow:** Work and verify in `F:\Dev Projects\Allonssy\` first. Push to `main` and deploy to `home-web` only when explicitly ready.
 - **Navigation:** The 4 main tabs (**Feed, Search, Chat, Notifications**) use `StatefulShellRoute.indexedStack` — switch tabs with `context.go('/...')`, **never** `context.push()`. Push detail screens onto the root navigator.
 - **Android Build & Camera/Gallery:**
@@ -84,26 +68,3 @@
 - **Email Routing (Cloudflare):** `@allonssy.com` forwards to `ali.kashifmalik@gmail.com`. Always test inbound email from an **external sender** (Gmail deduplicates self-sent messages).
 - **Android Signing Vault (Windows only):** `F:\Dev Projects\zRelease Keys\Allonssy\` (upload keystore, `key.properties`, Firebase Admin JSON) and `F:\Dev Projects\zRelease Keys\allonssy-play-publisher.json`. Never commit or copy to `home-web`.
 - **Offsite Backups:** `scripts/backup_to_github_vault.sh` pushes sanitized archives to `tradister-allonssy-bacakups` (excludes `.env*`, secrets PHP, keys, certs, `credentials*.json`). Pull locally with `scripts/sync_backups_from_vps.ps1` (targets `home-web`).
-
----
-
-## 5. Secrets Zero-Leakage Policy (CRITICAL)
-- Never commit or hardcode API keys, tokens, passwords, or `.env*` files.
-- Untracked/gitignored secret & local-only paths: `lib/core/config/env.dart`, `.env`, `.env.*`, `.env.local`, `supabase/.env.local`, `scripts/.env.local`, `android/app/google-services.json`, `ios/Runner/GoogleService-Info.plist`, `web/firebase-messaging-sw.js`, `android/key.properties`, `android/*.jks`, `android/*.keystore`, `backups_external/`, `*.dump`, `marketing/.campaign/`.
-- Always verify `git diff --staged` before committing or pushing.
-- Historical `.md` docs removed on `2026-12-21` (commit `48af56e`) remain recoverable in Git history; `backups_external/fiscal_archives/DOSSIER_TECHNIQUE_CONFORMITE_POS.md`, `restaurant_web/.../dossier_technique.md`, and symlinked `.claude/` worktree files were intentionally preserved.
-
----
-
-## 6. Current Project Status & Maintenance Backlog (`2026-12-21`)
-- **Live & Synced:** VM code (`restaurant_web/`, `professional_web/`, `muse/`, `marketing/`, `supabase/migrations/` through `20261219200000`, Flutter admin/moderation/i18n updates) was synced locally on `2026-12-21` (`48af56e`), control-room path updated to `Home-Web-Ops` (`9d6e709`), and 4 newer live ops scripts from `home-web:/home/deploy/bin/` (`backup_supabase_vps.sh`, `backup_to_cloudflare_r2.sh`, `critical_server_alert.py`, `daily_server_summary.py`) were synced into `scripts/` (`e4792e7`).
-- **Completed Maintenance (`2026-12-21`):**
-  - Git remote URL updated to `https://github.com/kashif-malik12/Allonssy.git`.
-  - Local backups refreshed from `home-web` via `scripts/sync_backups_from_vps.ps1` (fixed trailing-backslash `scp` bug): `backups_external/latest/manifest.txt` is now **`2026-12-21T03-15-01Z`** (`web-hosting-01`), `fiscal_archives/2026-12/` synced through `2026-12-21T03-15-01Z`, and `backups_external/tradister/{compte,plan}` synced (`compte/backups/evidence-review.json` skipped due to remote `Permission denied`).
-- **Live Verification (`home-web`, `2026-12-21`):** `/var/www/local_social_web/{restaurant_web/src,professional_web,accueil.html,app_version.json,merchants/index.html}` and all 3 Supabase Edge Functions (`push-dispatch`, `admin-delete-user`, `admin-user-auth`) match local `main`. `/home/deploy/projects/allonssy/` has older copies of several files than local `main` (expected — GitHub `main` is source of truth).
-- **Known Drift / Cleanup Items (non-blocking):**
-  - `home-web:/home/deploy/bin/seo_prerender.py` is **older** than local `scripts/seo_prerender.py` (lacks JSON-LD/sitemap/robots and contains a hardcoded fallback anon JWT) — do not overwrite local with the VM copy; consider redeploying the env-driven local version when updating `seo_prerender`.
-  - `home-web:/home/deploy/bin/audit_and_polish_catalog.py` is slightly older than local (missing `auto_sync_disabled` and `restaurant_store_id IS NULL` guards).
-  - `web/app_version.json` intentionally keeps **`web: 1.3.3+11`** while **`android` and `ios` stay at `1.3.2` build `10`** (because `AppUpdateService` reads it live — bump mobile entries only once `1.3.3+11` is published to Google Play / App Store).
-  - Local git branch `worktree-agent-a53c81ca` (`b080fb6`) is behind `main` (can be pruned once confirmed unneeded).
-  - Uncommitted/local scratch artifacts in root (`flutter_01..06.log`, `flutter_01.png`, `analyze_output.txt`, `web_build.log`) — ignored or clean up as needed.

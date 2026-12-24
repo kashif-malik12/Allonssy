@@ -36,6 +36,9 @@ export function renderPosView(container, store, categories, items, supabase, dem
   let discountsList = [];
   let activeTicketDiscount = null; // { id?, name, discount_type: 'percentage' | 'fixed', value: number }
 
+  // Floating Calculator state
+  const calcState = { open: false, display: '0', prev: null, op: null, resetNext: false, expr: '', pos: null };
+
   // Menu Manager state
   let managerSelectedCat = 'all';
 
@@ -76,6 +79,32 @@ export function renderPosView(container, store, categories, items, supabase, dem
     return publicUrl;
   }
 
+  function cleanUpgradesList(list) {
+    if (!Array.isArray(list)) return [];
+    return list
+      .map(u => ({ name: String(u?.name || '').trim(), price: Number(u?.price ?? 0) }))
+      .filter(u => u.name.length > 0 && Number.isFinite(u.price) && u.price >= 0);
+  }
+
+  function itemHasUpgrades(item) {
+    return Array.isArray(item?.sizes) && item.sizes.some(s => cleanUpgradesList(s?.upgrades).length > 0);
+  }
+
+  function formatPickLabel(pick) {
+    const base = String(pick?.name || '').trim();
+    const up = String(pick?.upgrade?.name || '').trim();
+    return up ? `${base} · ${up}` : base;
+  }
+
+  function formatSelectedSizeLabel(size, sizeUpgrade, singleSizeItem = false) {
+    const base = String(size?.name || '').trim();
+    const isPlaceholder = !base || ['standard', 'unique', 'format 1'].includes(base.toLowerCase());
+    const up = String(sizeUpgrade?.name || '').trim();
+    if (up) return isPlaceholder ? up : `${base} · ${up}`;
+    if (singleSizeItem || isPlaceholder) return isPlaceholder ? null : (singleSizeItem ? null : base);
+    return base || null;
+  }
+
   function calculateStepCost(step, picks) {
     if (!picks || picks.length === 0) return 0;
     const freeCount = Math.max(0, Number(step.free_count || 0));
@@ -88,6 +117,9 @@ export function renderPosView(container, store, categories, items, supabase, dem
       } else {
         const fallback = (opt.include_free !== false && optPrice === 0) ? Math.max(0, Number(step.extra_price || 0)) : 0;
         total += (optPrice > 0 ? optPrice : fallback);
+      }
+      if (opt.upgrade) {
+        total += Math.max(0, Number(opt.upgrade.price || 0));
       }
     }
     return total;
@@ -138,10 +170,23 @@ export function renderPosView(container, store, categories, items, supabase, dem
     return steps;
   }
 
+  function getPrintableSize(line) {
+    const raw = String(line?.selected_size || '').trim();
+    if (!raw) return '';
+    if (['standard', 'unique', 'format 1'].includes(raw.toLowerCase())) return '';
+    const lineName = line.name || line.item_name;
+    const matches = items.filter(item => line.item_id ? item.id === line.item_id : item.name === lineName);
+    const match = matches.find(item => item.sizes?.some(size => size.name === raw))
+      || (matches.length === 1 ? matches[0] : null);
+    if (match && (!Array.isArray(match.sizes) || match.sizes.length <= 1)) return '';
+    return raw;
+  }
+
   function formatLineOptionsHtml(line) {
     const parts = [];
-    if (line.selected_size) {
-      parts.push(`<div>${t('size', currentLang)} <strong class="text-slate-700">${escapeHtml(line.selected_size)}</strong></div>`);
+    const printableSize = getPrintableSize(line);
+    if (printableSize) {
+      parts.push(`<div class="rf-size-opt">+ <strong class="text-slate-700">${escapeHtml(printableSize)}</strong></div>`);
     }
     if (line.selected_secondary) {
       parts.push(`<div>${escapeHtml(line.selected_secondary_title || (currentLang === 'en' ? 'Formula' : 'Formule'))}: <strong class="text-slate-700">${escapeHtml(line.selected_secondary)}</strong></div>`);
@@ -207,6 +252,7 @@ export function renderPosView(container, store, categories, items, supabase, dem
   }
 
   async function lockPos() {
+    closeCalculator();
     if(supabase.codePreview)return supabase.endTest();
     if(supabase.adminPreview)return supabase.exitPreview();
     if (demo) { location.reload(); return; }
@@ -505,12 +551,18 @@ export function renderPosView(container, store, categories, items, supabase, dem
                   <svg class="w-5 h-5 shrink-0 text-slate-500 group-open:rotate-180 transition-transform" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M5 7.5 10 12.5 15 7.5"/></svg>
                 </summary>
                 <div class="mx-4 divide-y border-t border-slate-100">
-                  ${options.map(o=>`<div class="flex gap-2 items-center text-xs py-2">
-                    ${variantImage(o.image_url,34)}
-                    <b class="flex-1 min-w-0 break-words text-slate-800">${escapeHtml(o.name)}</b>
-                    <span class="text-slate-500">${o.include_free ? 'Normal' : 'Premium'}</span>
-                    <span class="font-bold tabular-nums text-right">${Number(o.price)>0 ? '+'+Number(o.price).toFixed(2)+' €' : say('Gratuit','Free')}</span>
-                  </div>`).join('')}
+                  ${options.map(o=>{
+                    const ups = cleanUpgradesList(o.upgrades);
+                    return `<div class="py-2">
+                    <div class="flex gap-2 items-center text-xs">
+                      ${variantImage(o.image_url,34)}
+                      <b class="flex-1 min-w-0 break-words text-slate-800">${escapeHtml(o.name)}</b>
+                      <span class="text-slate-500">${o.include_free ? 'Normal' : 'Premium'}</span>
+                      <span class="font-bold tabular-nums text-right">${Number(o.price)>0 ? '+'+Number(o.price).toFixed(2)+' €' : say('Gratuit','Free')}</span>
+                    </div>
+                    ${ups.length ? `<div class="mt-1 flex flex-wrap gap-1 ${o.image_url ? 'pl-10' : ''}">${ups.map(u=>`<span class="inline-flex items-center gap-1 text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200 px-1.5 py-0.5 rounded-md">↳ ${escapeHtml(u.name)} +${u.price.toFixed(2)} €</span>`).join('')}</div>` : ''}
+                  </div>`;
+                  }).join('')}
                 </div>
               </details>
               <div class="flex items-center justify-between gap-2 bg-slate-50 border-t border-slate-100 px-4 py-2">
@@ -529,9 +581,10 @@ export function renderPosView(container, store, categories, items, supabase, dem
 
 
   function editGroup(existing, onSaved) {
-    const blank = () => ({id:crypto.randomUUID(), name:'', price:0, include_free:true, image_url:null, standalone_price:null});
+    const blank = () => ({id:crypto.randomUUID(), name:'', price:0, include_free:true, image_url:null, standalone_price:null, upgrades:[]});
     const group = existing ? {...structuredClone(existing.template), image_url:existing.image_url, updated_at:existing.updated_at}
       : {id:crypto.randomUUID(),title:'',image_url:null,free_count:1,options:[blank()]};
+    group.options.forEach(o => { o.upgrades = cleanUpgradesList(o.upgrades); });
     let publish = isPublished(existing);
     const overlay = document.createElement('div');
     overlay.className = 'fixed inset-0 flex items-center justify-center bg-black/60 p-2 sm:p-5';
@@ -560,6 +613,20 @@ export function renderPosView(container, store, categories, items, supabase, dem
               <label>Type<select class="${field}" data-key="include_free"><option value="yes">Normal</option><option value="no" ${!o.include_free?'selected':''}>Premium</option></select></label>
               <label>${o.include_free ? 'Extra €' : 'Premium €'}<input type="number" step="0.01" min="${o.include_free?0:0.01}" required class="${field}" data-key="price" value="${o.price}"></label>
               ${publish ? `<label>${say('À la carte €','Standalone €')}<input type="number" step="0.01" min="0" class="${field}" data-key="standalone_price" placeholder="${o.price}" value="${o.standalone_price??''}"></label>` : ''}
+            </div>
+            <div class="pt-1.5 border-t border-slate-200/80 space-y-1.5">
+              ${(o.upgrades || []).map((u,ui)=>`<div class="flex items-center gap-1.5 pl-2" data-upgrade="${i}:${ui}">
+                <span class="text-amber-600 font-bold text-xs shrink-0">↳</span>
+                <input required class="${field} !py-1.5 !text-xs" data-up-key="name" placeholder="${say('Ex: XL, Grand, Double...','Ex: XL, Large, Double...')}" value="${escapeHtml(u.name)}">
+                <div class="relative w-24 shrink-0">
+                  <input required type="number" step="0.01" min="0" class="${field} !py-1.5 !pr-7 !text-xs text-right font-bold" data-up-key="price" placeholder="1.00" value="${escapeHtml(u.price)}">
+                  <span class="absolute right-2 top-1/2 -translate-y-1/2 text-[10px] font-bold text-slate-400">+€</span>
+                </div>
+                <button type="button" data-remove-upgrade="${i}:${ui}" class="text-red-500 hover:bg-red-50 rounded-lg px-2 py-1 text-xs font-bold">✕</button>
+              </div>`).join('')}
+              <button type="button" data-add-upgrade="${i}" class="text-[11px] font-bold text-amber-700 hover:text-amber-800 bg-amber-50 hover:bg-amber-100 border border-dashed border-amber-300 rounded-lg px-2.5 py-1 transition-colors">
+                + ${say('Upgrade (ex: XL +1€)', 'Upgrade (e.g. XL +1€)')}
+              </button>
             </div></div>`).join('')}
           <button type="button" data-add class="text-orange-700 p-3 border border-dashed rounded-lg w-full">+ ${say('Ajouter une variante','Add variant')}</button>
         </section>
@@ -586,6 +653,23 @@ export function renderPosView(container, store, categories, items, supabase, dem
         if(key==='include_free'){o.include_free=el.value==='yes';draw();}
         else o[key]=el.value;
       });
+      form.querySelectorAll('[data-add-upgrade]').forEach(b=>b.onclick=()=>{
+        const o=group.options[Number(b.dataset.addUpgrade)];
+        if(!Array.isArray(o.upgrades))o.upgrades=[];
+        o.upgrades.push({name:'',price:1});
+        draw();
+        overlay.querySelector(`[data-upgrade="${b.dataset.addUpgrade}:${o.upgrades.length-1}"] input[data-up-key="name"]`)?.focus();
+      });
+      form.querySelectorAll('[data-remove-upgrade]').forEach(b=>b.onclick=()=>{
+        const [ci,ui]=b.dataset.removeUpgrade.split(':').map(Number);
+        group.options[ci]?.upgrades?.splice(ui,1);
+        draw();
+      });
+      form.querySelectorAll('[data-up-key]').forEach(el=>el.oninput=()=>{
+        const [ci,ui]=el.closest('[data-upgrade]').dataset.upgrade.split(':').map(Number);
+        const up=group.options[ci]?.upgrades?.[ui];
+        if(up)up[el.dataset.upKey]=el.value;
+      });
       form.querySelectorAll('[data-photo]').forEach(el=>el.onchange=async()=>{
         if(!el.files[0])return;
         form.inert=true;
@@ -597,10 +681,18 @@ export function renderPosView(container, store, categories, items, supabase, dem
       });
       form.onsubmit=async e=>{
         e.preventDefault();
-        const options=group.options.map(o=>({...o,name:o.name.trim(),price:Number(o.price),
-          standalone_price:Number(o.standalone_price==null || o.standalone_price==='' ? o.price : o.standalone_price)}));
+        const options=group.options.map(o=>{
+          const cleanedUps = cleanUpgradesList(o.upgrades);
+          const next = {...o,name:o.name.trim(),price:Number(o.price),
+            standalone_price:Number(o.standalone_price==null || o.standalone_price==='' ? o.price : o.standalone_price)};
+          if (cleanedUps.length) next.upgrades = cleanedUps;
+          else delete next.upgrades;
+          return next;
+        });
         if(!group.title.trim() || options.some(o=>!o.name) || new Set(options.map(o=>o.name.toLowerCase())).size!==options.length)
           return alert(say('Vérifiez les noms vides ou en double.','Check for blank or duplicate names.'));
+        if(options.some(o=>o.upgrades && new Set(o.upgrades.map(u=>u.name.toLowerCase())).size!==o.upgrades.length))
+          return alert(say('Nom d’upgrade en double dans une même variante.','Duplicate upgrade name in the same option.'));
         form.inert=true;
         try {
           const {error}=await supabase.rpc('save_restaurant_variant',{p_store:store.id,p_group:{...group,title:group.title.trim(),options},p_publish:publish});
@@ -689,6 +781,13 @@ export function renderPosView(container, store, categories, items, supabase, dem
 
             <!-- Right: Staff Profile, Language & Actions -->
             <div class="flex items-center space-x-1.5 sm:space-x-2 shrink-0">
+              <!-- Calculator Toggle -->
+              <button id="toggle-calculator-btn" type="button" title="${say('Calculatrice', 'Calculator')}" aria-label="${say('Calculatrice', 'Calculator')}" aria-pressed="${calcState.open}" class="px-2.5 sm:px-3 py-2 rounded-xl border text-xs font-extrabold flex items-center gap-1.5 transition-all active:scale-95 ${calcState.open ? 'bg-orange-600 text-white border-orange-500 shadow-md shadow-orange-600/30' : 'bg-slate-800 hover:bg-slate-700 text-white border-slate-600'}">
+                <svg class="w-5 h-5 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><rect x="4" y="2" width="16" height="20" rx="2" stroke-width="2"/><rect x="8" y="6" width="8" height="3" rx="0.5" stroke-width="1.8"/><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.2" d="M8 13h.01M12 13h.01M16 13h.01M8 17h.01M12 17h.01M16 17h.01"/></svg>
+                <span class="hidden sm:inline xl:hidden">Calc</span>
+                <span class="hidden xl:inline">${say('Calculatrice', 'Calculator')}</span>
+              </button>
+
               <!-- Language Switcher -->
               ${renderLangSwitch(currentLang)}
 
@@ -788,7 +887,9 @@ export function renderPosView(container, store, categories, items, supabase, dem
     bindLangSwitchEvents();
     container.querySelector('#switch-staff-btn')?.addEventListener('click', openStaffSwitchModal);
     container.querySelector('#lock-pos-btn')?.addEventListener('click', lockPos);
+    container.querySelector('#toggle-calculator-btn')?.addEventListener('click', toggleCalculator);
     container.querySelector('#test-sound-btn')?.addEventListener('click', () => playOrderAlert());
+    syncCalculatorHeaderLabel();
 
     if (activeTab === 'live_orders') {
       bindLiveOrdersEvents();
@@ -1156,7 +1257,7 @@ export function renderPosView(container, store, categories, items, supabase, dem
 
       modal.querySelector('#pay-complete-print-btn')?.addEventListener('click', () => {
         const extra = buildExtra();
-        const orderToPrint = { ...order, ...extra };
+        const orderToPrint = { ...order, ...extra, payment_method: selectedMethod, payment_status: 'paid' };
         modal.remove();
         printThermalReceiptDirect(orderToPrint, order.restaurant_order_items);
         updateOrderStatus(orderId, 'completed', 'paid', selectedMethod, extra);
@@ -1174,6 +1275,7 @@ export function renderPosView(container, store, categories, items, supabase, dem
   // Render a single counter product tile with compact thumbnail and clean padding
   function renderCounterProductTile(item) {
     const hasSizes = item.sizes && item.sizes.length > 0;
+    const hasUps = itemHasUpgrades(item);
     const hasSec = item.secondary_variation && Array.isArray(item.secondary_variation.options) && item.secondary_variation.options.length > 0;
     const minPrice = hasSizes ? Math.min(...item.sizes.map(s => Number(s.price))) : Number(item.price);
     const stepsCount = getItemSteps(item).length;
@@ -1189,14 +1291,14 @@ export function renderPosView(container, store, categories, items, supabase, dem
             `}
           </div>
           <span class="font-bold text-slate-900 text-xs sm:text-sm line-clamp-2 leading-tight block text-center w-full group-hover:text-orange-700">${escapeHtml(item.name)}</span>
-          ${(hasSizes && item.sizes.length > 1) || hasSec || stepsCount > 0 ? `
+          ${(hasSizes && item.sizes.length > 1) || hasUps || hasSec || stepsCount > 0 ? `
             <span class="inline-block text-[9px] sm:text-[10px] font-semibold text-slate-500 bg-white border border-slate-200 px-1.5 py-0.5 rounded-md truncate max-w-full">
-              ${[hasSizes && item.sizes.length > 1 ? `${item.sizes.length} formats` : '', hasSec ? (item.secondary_variation.title || 'Formule') : '', stepsCount > 0 ? `${stepsCount} étape${stepsCount > 1 ? 's' : ''}` : ''].filter(Boolean).join(' • ')}
+              ${[hasSizes && item.sizes.length > 1 ? `${item.sizes.length} formats` : '', hasUps ? 'Upgrade' : '', hasSec ? (item.secondary_variation.title || 'Formule') : '', stepsCount > 0 ? `${stepsCount} étape${stepsCount > 1 ? 's' : ''}` : ''].filter(Boolean).join(' • ')}
             </span>
           ` : ''}
         </div>
         <div class="flex justify-center items-center pt-1 border-t border-slate-200/60 w-full mt-auto shrink-0">
-          <span class="font-black text-orange-600 text-xs sm:text-sm text-center">${(hasSizes && item.sizes.length > 1) || hasSec ? 'Dès ' : ''}${minPrice.toFixed(2)} €</span>
+          <span class="font-black text-orange-600 text-xs sm:text-sm text-center">${(hasSizes && item.sizes.length > 1) || hasUps || hasSec ? 'Dès ' : ''}${minPrice.toFixed(2)} €</span>
         </div>
       </button>
     `;
@@ -1669,8 +1771,9 @@ export function renderPosView(container, store, categories, items, supabase, dem
 
         const itemSteps = getItemSteps(item);
         const hasMultipleSizes = item.sizes && item.sizes.length > 1;
+        const hasUpgrades = itemHasUpgrades(item);
         const hasSecondary = item.secondary_variation && Array.isArray(item.secondary_variation.options) && item.secondary_variation.options.length > 0;
-        if (hasMultipleSizes || hasSecondary || itemSteps.length > 0) {
+        if (hasMultipleSizes || hasUpgrades || hasSecondary || itemSteps.length > 0) {
           openCounterItemCustomizer(item);
           return;
         }
@@ -1679,7 +1782,7 @@ export function renderPosView(container, store, categories, items, supabase, dem
         const line = {
           item_id: item.id,
           name: item.name,
-          selected_size: singleSize ? singleSize.name : null,
+          selected_size: null,
           selected_secondary: null,
           selected_secondary_title: null,
           selected_sauce: null,
@@ -1844,6 +1947,7 @@ export function renderPosView(container, store, categories, items, supabase, dem
   function openCounterItemCustomizer(item) {
     const steps = getItemSteps(item);
     let selectedSize = item.sizes && item.sizes.length > 0 ? item.sizes[0] : null;
+    let selectedSizeUpgrade = null;
     const secVar = item.secondary_variation;
     const hasSecondary = secVar && Array.isArray(secVar.options) && secVar.options.length > 0;
     let selectedSecondary = hasSecondary ? secVar.options[0] : null;
@@ -1851,7 +1955,7 @@ export function renderPosView(container, store, categories, items, supabase, dem
     steps.forEach((step, idx) => {
       if ((step.required || step.id === 'legacy_sauce') && step.type === 'single' && step.options && step.options.length > 0) {
         const firstOpt = step.options[0];
-        selectedStepChoices[idx] = [{ name: firstOpt.name, price: Number(firstOpt.price || 0), include_free: firstOpt.include_free !== false }];
+        selectedStepChoices[idx] = [{ name: firstOpt.name, price: Number(firstOpt.price || 0), include_free: firstOpt.include_free !== false, upgrade: null }];
       } else {
         selectedStepChoices[idx] = [];
       }
@@ -1863,7 +1967,8 @@ export function renderPosView(container, store, categories, items, supabase, dem
     modal.className = 'fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/60 backdrop-blur-sm p-0 sm:p-4 animate-fade-in';
 
     function calcUnit() {
-      const base = selectedSize ? Number(selectedSize.price) : Number(item.price);
+      const base = (selectedSize ? Number(selectedSize.price) : Number(item.price))
+        + (selectedSizeUpgrade ? Math.max(0, Number(selectedSizeUpgrade.price || 0)) : 0);
       const sec = selectedSecondary ? Number(selectedSecondary.price || 0) : 0;
       let extras = 0;
       steps.forEach((step, idx) => {
@@ -1876,8 +1981,12 @@ export function renderPosView(container, store, categories, items, supabase, dem
       const previousTiles = tileState(modal);
       const unit = calcUnit();
       const hasSizes = item.sizes && item.sizes.length > 0;
+      const showSizeGrid = hasSizes && item.sizes.length > 1;
+      const activeSizeUpgrades = cleanUpgradesList(selectedSize?.upgrades);
       const sizeCols = hasSizes ? (item.sizes.length === 1 ? 'grid-cols-1' : item.sizes.length === 2 ? 'grid-cols-2' : 'grid-cols-2 sm:grid-cols-3') : 'grid-cols-1';
       const secCols = hasSecondary ? (secVar.options.length === 1 ? 'grid-cols-1' : secVar.options.length === 2 ? 'grid-cols-2' : 'grid-cols-2 sm:grid-cols-3') : 'grid-cols-1';
+      const sizeSummaryLabel = formatSelectedSizeLabel(selectedSize, selectedSizeUpgrade, item.sizes?.length === 1);
+      const sizeSummaryPicks = sizeSummaryLabel ? [{ name: sizeSummaryLabel }] : [];
 
       modal.innerHTML = `
         <div class="bg-white w-full max-w-lg rounded-t-3xl sm:rounded-3xl max-h-[90vh] flex flex-col overflow-hidden shadow-2xl safe-bottom">
@@ -1896,16 +2005,38 @@ export function renderPosView(container, store, categories, items, supabase, dem
           </div>
 
           <div data-options-body class="p-4 sm:p-5 overflow-y-auto space-y-3 flex-1 text-sm">
-            ${hasSizes ? `
-              ${variantTile('size',currentLang==='en'?'Size':'Format',selectedSize?[selectedSize]:[], '',0,null,escapeHtml)}
-                <div class="grid ${sizeCols} gap-2">
-                  ${catalogEntriesByName(item.sizes).map(([idx, s]) => `
-                    <button type="button" data-pos-size="${idx}" class="p-2.5 rounded-xl border text-left transition-all ${selectedSize?.name === s.name ? 'border-orange-500 bg-orange-50 ring-2 ring-orange-500/20' : 'border-slate-200 hover:border-slate-300'}">
-                      <div class="font-bold text-slate-900 text-xs sm:text-sm">${escapeHtml(s.name)}</div>
-                      <div class="text-xs font-extrabold text-orange-600 mt-0.5">${Number(s.price).toFixed(2)} €</div>
+            ${showSizeGrid || activeSizeUpgrades.length > 0 ? `
+              ${variantTile('size', showSizeGrid ? (currentLang==='en'?'Size':'Format') : (currentLang==='en'?'Upgrade':'Upgrade'), sizeSummaryPicks, currentLang==='en'?'Standard':'Standard', Number(selectedSizeUpgrade?.price || 0), null, escapeHtml)}
+                ${showSizeGrid ? `
+                  <div class="grid ${sizeCols} gap-2">
+                    ${catalogEntriesByName(item.sizes).map(([idx, s]) => {
+                      const sUps = cleanUpgradesList(s.upgrades);
+                      return `
+                      <button type="button" data-pos-size="${idx}" class="p-2.5 rounded-xl border text-left transition-all ${selectedSize?.name === s.name ? 'border-orange-500 bg-orange-50 ring-2 ring-orange-500/20' : 'border-slate-200 hover:border-slate-300'}">
+                        <div class="font-bold text-slate-900 text-xs sm:text-sm">${escapeHtml(s.name)}</div>
+                        <div class="flex items-center justify-between gap-1 mt-0.5">
+                          <span class="text-xs font-extrabold text-orange-600">${Number(s.price).toFixed(2)} €</span>
+                          ${sUps.length ? `<span class="text-[9px] font-bold bg-amber-100 text-amber-800 px-1.5 py-0.5 rounded">${sUps.length} upgrade${sUps.length>1?'s':''}</span>` : ''}
+                        </div>
+                      </button>
+                    `;
+                    }).join('')}
+                  </div>
+                ` : ''}
+                ${activeSizeUpgrades.length > 0 ? `
+                  <div class="${showSizeGrid ? 'mt-2.5 pt-2.5 border-t border-slate-100' : ''} flex flex-wrap items-center gap-1.5">
+                    <span class="text-[11px] font-extrabold text-amber-800 mr-1">↳ Upgrade :</span>
+                    <button type="button" data-pos-size-up="" class="px-2.5 py-1.5 rounded-lg border text-xs font-bold transition-all ${!selectedSizeUpgrade ? 'bg-slate-900 text-white border-slate-900' : 'bg-white text-slate-700 border-slate-200 hover:border-slate-400'}">
+                      ${currentLang === 'en' ? 'Base (incl.)' : 'Normal (incl.)'}
                     </button>
-                  `).join('')}
-                </div>
+                    ${activeSizeUpgrades.map((u, uIdx) => {
+                      const active = selectedSizeUpgrade?.name === u.name;
+                      return `<button type="button" data-pos-size-up="${uIdx}" class="px-2.5 py-1.5 rounded-lg border text-xs font-bold transition-all ${active ? 'bg-amber-500 text-white border-amber-500 shadow-sm' : 'bg-amber-50 text-amber-900 border-amber-200 hover:border-amber-400'}">
+                        ${escapeHtml(u.name)} <span class="${active ? 'text-amber-100' : 'text-amber-700'}">+${u.price.toFixed(2)} €</span>
+                      </button>`;
+                    }).join('')}
+                  </div>
+                ` : ''}
               </div></details>
             ` : ''}
 
@@ -1927,14 +2058,22 @@ export function renderPosView(container, store, categories, items, supabase, dem
 
             ${steps.map((step,sIdx) => {
               const picks = selectedStepChoices[sIdx] || [];
+              const displayPicks = picks.map(p => ({ ...p, name: formatPickLabel(p) }));
               const isSingle = step.type === 'single';
               const freeCount = Math.max(0, Number(step.free_count || 0));
               const freePicksCount = picks.filter(p => p.include_free !== false).length;
               const freeRemaining = Math.max(0, freeCount - freePicksCount);
               const stepCost = calculateStepCost(step, picks);
               const freePicks = picks.filter(pick => pick.include_free !== false).slice(0, freeCount);
+              const selectedWithUpgrades = picks
+                .map(p => {
+                  const oIdx = (step.options || []).findIndex(o => o.name === p.name);
+                  const ups = cleanUpgradesList(step.options?.[oIdx]?.upgrades);
+                  return ups.length ? { pick: p, oIdx, ups } : null;
+                })
+                .filter(Boolean);
               return `
-                ${variantTile(sIdx, step.title, picks,
+                ${variantTile(sIdx, step.title, displayPicks,
                     [step.required ? (currentLang==='en'?'Required':'Obligatoire') : (currentLang==='en'?'Optional':'Facultatif'),
                      freeCount ? freeCount + (currentLang==='en'?' free':' inclus') : step.options.length + (currentLang==='en'?' choices':' choix')].join(' · '),
                     stepCost,step.image_url || step.options.find(o=>o.image_url)?.image_url,escapeHtml)}
@@ -1949,6 +2088,7 @@ export function renderPosView(container, store, categories, items, supabase, dem
                   <div class="grid grid-cols-2 gap-2">
                     ${catalogEntriesByName(step.options || []).map(([oIdx, opt]) => {
                       const active = picks.some(p => p.name === opt.name);
+                      const optUps = cleanUpgradesList(opt.upgrades);
                       const pPrice = Number(opt.price || 0);
                       const isFreeEligible = opt.include_free !== false && freeCount > 0;
                       const coveredByFree = freePicks.some(pick => pick.name === opt.name);
@@ -1958,12 +2098,29 @@ export function renderPosView(container, store, categories, items, supabase, dem
                         : (pPrice > 0 ? `+${pPrice.toFixed(2)}€` : (currentLang === 'en' ? 'Incl.' : 'Inclus'));
                       return `
                         <button type="button" data-pos-step="${sIdx}" data-pos-opt="${oIdx}" class="p-2.5 rounded-xl border text-left transition-all flex items-center justify-between gap-1.5 ${active ? 'border-orange-500 bg-orange-50 text-orange-950 ring-2 ring-orange-500/20' : 'border-slate-200 text-slate-700 hover:border-slate-300'}">
-                          ${variantImage(opt.image_url,32)}<span class="font-semibold text-xs flex-1 break-words">${escapeHtml(opt.name)}</span>
+                          ${variantImage(opt.image_url,32)}<span class="flex-1 min-w-0">
+                            <span class="font-semibold text-xs block break-words">${escapeHtml(opt.name)}</span>
+                            ${optUps.length ? `<span class="text-[9px] font-bold text-amber-700 block">↳ +${escapeHtml(optUps.map(u=>u.name).join('/'))}</span>` : ''}
+                          </span>
                           <span class="text-[11px] font-bold shrink-0 ${showAsFree ? 'text-emerald-600' : pPrice > 0 ? 'text-orange-600' : 'text-slate-400'}">${badgeText}</span>
                         </button>
                       `;
                     }).join('')}
                   </div>
+                  ${selectedWithUpgrades.map(({ pick, oIdx, ups }) => `
+                    <div class="mt-2 pt-2 border-t border-amber-200/70 flex flex-wrap items-center gap-1.5 bg-amber-50/50 rounded-xl p-2">
+                      <span class="text-[11px] font-extrabold text-amber-900 mr-1">↳ ${escapeHtml(pick.name)} :</span>
+                      <button type="button" data-pos-opt-up="${sIdx}:${oIdx}:" class="px-2 py-1 rounded-lg border text-[11px] font-bold transition-all ${!pick.upgrade ? 'bg-slate-900 text-white border-slate-900' : 'bg-white text-slate-700 border-slate-200 hover:border-slate-400'}">
+                        ${currentLang === 'en' ? 'Normal' : 'Normal'}
+                      </button>
+                      ${ups.map((u, uIdx) => {
+                        const active = pick.upgrade?.name === u.name;
+                        return `<button type="button" data-pos-opt-up="${sIdx}:${oIdx}:${uIdx}" class="px-2 py-1 rounded-lg border text-[11px] font-bold transition-all ${active ? 'bg-amber-500 text-white border-amber-500 shadow-sm' : 'bg-white text-amber-900 border-amber-200 hover:border-amber-400'}">
+                          ${escapeHtml(u.name)} <span class="${active ? 'text-amber-100' : 'text-amber-700'}">+${u.price.toFixed(2)} €</span>
+                        </button>`;
+                      }).join('')}
+                    </div>
+                  `).join('')}
               </div></details>
               `;
             }).join('')}
@@ -1992,6 +2149,15 @@ export function renderPosView(container, store, categories, items, supabase, dem
       modal.querySelectorAll('[data-pos-size]').forEach(b => {
         b.addEventListener('click', () => {
           selectedSize = item.sizes[Number(b.getAttribute('data-pos-size'))];
+          selectedSizeUpgrade = null;
+          draw();
+        });
+      });
+      modal.querySelectorAll('[data-pos-size-up]').forEach(b => {
+        b.addEventListener('click', () => {
+          const val = b.getAttribute('data-pos-size-up');
+          const ups = cleanUpgradesList(selectedSize?.upgrades);
+          selectedSizeUpgrade = val === '' ? null : (ups[Number(val)] || null);
           draw();
         });
       });
@@ -2010,7 +2176,7 @@ export function renderPosView(container, store, categories, items, supabase, dem
           if (!opt) return;
           const current = selectedStepChoices[sIdx] || [];
           const exists = current.some(p => p.name === opt.name);
-          const pickObj = { name: opt.name, price: Number(opt.price || 0), include_free: opt.include_free !== false };
+          const pickObj = { name: opt.name, price: Number(opt.price || 0), include_free: opt.include_free !== false, upgrade: null };
           if (step.type === 'single') {
             selectedStepChoices[sIdx] = (exists && !step.required) ? [] : [pickObj];
           } else {
@@ -2018,6 +2184,18 @@ export function renderPosView(container, store, categories, items, supabase, dem
               ? current.filter(p => p.name !== opt.name)
               : [...current, pickObj];
           }
+          draw();
+        });
+      });
+      modal.querySelectorAll('[data-pos-opt-up]').forEach(b => {
+        b.addEventListener('click', () => {
+          const [sIdx, oIdx, uRaw] = b.getAttribute('data-pos-opt-up').split(':');
+          const step = steps[Number(sIdx)];
+          const opt = step?.options?.[Number(oIdx)];
+          const pick = (selectedStepChoices[Number(sIdx)] || []).find(p => p.name === opt?.name);
+          if (!pick) return;
+          const ups = cleanUpgradesList(opt?.upgrades);
+          pick.upgrade = uRaw === '' ? null : (ups[Number(uRaw)] || null);
           draw();
         });
       });
@@ -2040,15 +2218,22 @@ export function renderPosView(container, store, categories, items, supabase, dem
           const picks = selectedStepChoices[idx] || [];
           if (picks.length > 0) {
             const stepCost = calculateStepCost(step, picks);
-            selectedOptions.push({ step: step.title, choices: picks, extra_surcharge: stepCost });
-            if (step.id === 'legacy_sauce') legacySauce = picks[0].name;
-            if (step.id === 'legacy_extras') picks.forEach(p => legacyExtras.push(p));
+            const formattedPicks = picks.map(p => ({
+              name: formatPickLabel(p),
+              base_name: p.name,
+              price: Number(p.price || 0),
+              include_free: p.include_free !== false,
+              ...(p.upgrade ? { upgrade: { name: p.upgrade.name, price: Number(p.upgrade.price || 0) } } : {})
+            }));
+            selectedOptions.push({ step: step.title, choices: formattedPicks, extra_surcharge: stepCost });
+            if (step.id === 'legacy_sauce') legacySauce = formattedPicks[0].name;
+            if (step.id === 'legacy_extras') formattedPicks.forEach(p => legacyExtras.push(p));
           }
         });
         counterTicket.push({
           item_id: item.id,
           name: item.name,
-          selected_size: selectedSize ? selectedSize.name : null,
+          selected_size: formatSelectedSizeLabel(selectedSize, selectedSizeUpgrade, item.sizes?.length === 1),
           selected_secondary: selectedSecondary ? selectedSecondary.name : null,
           selected_secondary_title: hasSecondary ? (secVar.title || 'Formule') : null,
           selected_sauce: legacySauce,
@@ -2557,11 +2742,14 @@ export function renderPosView(container, store, categories, items, supabase, dem
                       ${item.description ? `<p class="text-xs text-slate-500 mt-1.5 line-clamp-2">${escapeHtml(item.description)}</p>` : ''}
                       ${hasSizes ? `
                         <div class="flex flex-wrap gap-1 mt-2">
-                          ${byCatalogName(item.sizes).map(s => `
+                          ${byCatalogName(item.sizes).map(s => {
+                            const ups = cleanUpgradesList(s.upgrades);
+                            return `
                             <span class="text-[10px] bg-orange-50 text-orange-800 font-medium px-1.5 py-0.5 rounded border border-orange-100">
-                              ${escapeHtml(s.name)}: ${Number(s.price).toFixed(2)}€
+                              ${escapeHtml(s.name)}: ${Number(s.price).toFixed(2)}€${ups.length ? ` <span class="text-amber-700 font-bold">(↳ ${escapeHtml(ups.map(u=>`${u.name} +${u.price.toFixed(2)}€`).join(', '))})</span>` : ''}
                             </span>
-                          `).join('')}
+                          `;
+                          }).join('')}
                         </div>
                       ` : ''}
                       ${secOpts.length > 0 ? `
@@ -3340,10 +3528,22 @@ export function renderPosView(container, store, categories, items, supabase, dem
     let draftDesc = itemToEdit?.description || '';
     let draftImageUrl = itemToEdit?.image_url || null;
 
-    // Variations state (1, 2, 3+ rows)
-    let draftVariations = (Array.isArray(itemToEdit?.sizes) && itemToEdit.sizes.length > 0)
-      ? itemToEdit.sizes.map(s => ({ name: s.name || '', price: String(s.price ?? '') }))
-      : [{ name: 'Standard', price: itemToEdit ? String(itemToEdit.price ?? '8.00') : '8.00' }];
+    // Price state: single price by default; variant/size rows opened on demand or when item has 2+ sizes
+    const existingSizes = Array.isArray(itemToEdit?.sizes) ? itemToEdit.sizes : [];
+    let useVariantPrices = existingSizes.length > 1;
+    let draftSinglePrice = itemToEdit
+      ? String(existingSizes.length === 1 ? (existingSizes[0].price ?? itemToEdit.price ?? '') : (itemToEdit.price ?? ''))
+      : '';
+    let draftSingleUpgrades = existingSizes.length === 1
+      ? cleanUpgradesList(existingSizes[0].upgrades).map(u => ({ name: u.name, price: String(u.price) }))
+      : [];
+    let draftVariations = existingSizes.length > 1
+      ? existingSizes.map(s => ({
+          name: s.name || '',
+          price: String(s.price ?? ''),
+          upgrades: cleanUpgradesList(s.upgrades).map(u => ({ name: u.name, price: String(u.price) }))
+        }))
+      : [];
 
     // Secondary variation state (optional 2nd variation after the 1st, e.g. Seul / Avec boisson / Avec frites+boisson)
     let draftSecondaryVariation = (itemToEdit?.secondary_variation && Array.isArray(itemToEdit.secondary_variation.options) && itemToEdit.secondary_variation.options.length > 0)
@@ -3366,7 +3566,8 @@ export function renderPosView(container, store, categories, items, supabase, dem
           ...o,
           name: o.name || '',
           price: String(o.price ?? (g.extra_price ? g.extra_price : '0')),
-          include_free: o.include_free !== undefined ? !!o.include_free : (Number(g.free_count || 0) > 0 && Number(o.price || 0) === 0)
+          include_free: o.include_free !== undefined ? !!o.include_free : (Number(g.free_count || 0) > 0 && Number(o.price || 0) === 0),
+          upgrades: cleanUpgradesList(o.upgrades).map(u => ({ name: u.name, price: String(u.price) }))
         }))
       }));
     } else if (itemToEdit) {
@@ -3399,14 +3600,33 @@ export function renderPosView(container, store, categories, items, supabase, dem
       if (nameEl) draftName = nameEl.value;
       if (catEl) draftCatId = catEl.value;
       if (descEl) draftDesc = descEl.value;
+      const singlePriceEl = modal.querySelector('#item-price');
+      if (singlePriceEl) draftSinglePrice = singlePriceEl.value;
 
-      modal.querySelectorAll('[data-var-row]').forEach(row => {
-        const idx = Number(row.getAttribute('data-var-row'));
-        if (draftVariations[idx]) {
-          draftVariations[idx].name = row.querySelector('.var-name-input')?.value ?? draftVariations[idx].name;
-          draftVariations[idx].price = row.querySelector('.var-price-input')?.value ?? draftVariations[idx].price;
-        }
-      });
+      if (useVariantPrices) {
+        modal.querySelectorAll('[data-var-row]').forEach(row => {
+          const idx = Number(row.getAttribute('data-var-row'));
+          if (draftVariations[idx]) {
+            draftVariations[idx].name = row.querySelector('.var-name-input')?.value ?? draftVariations[idx].name;
+            draftVariations[idx].price = row.querySelector('.var-price-input')?.value ?? draftVariations[idx].price;
+            row.querySelectorAll('[data-var-up-row]').forEach(uRow => {
+              const uIdx = Number(uRow.getAttribute('data-var-up-row'));
+              if (draftVariations[idx].upgrades?.[uIdx]) {
+                draftVariations[idx].upgrades[uIdx].name = uRow.querySelector('.var-up-name')?.value ?? draftVariations[idx].upgrades[uIdx].name;
+                draftVariations[idx].upgrades[uIdx].price = uRow.querySelector('.var-up-price')?.value ?? draftVariations[idx].upgrades[uIdx].price;
+              }
+            });
+          }
+        });
+      } else {
+        modal.querySelectorAll('[data-single-up-row]').forEach(uRow => {
+          const uIdx = Number(uRow.getAttribute('data-single-up-row'));
+          if (draftSingleUpgrades[uIdx]) {
+            draftSingleUpgrades[uIdx].name = uRow.querySelector('.single-up-name')?.value ?? draftSingleUpgrades[uIdx].name;
+            draftSingleUpgrades[uIdx].price = uRow.querySelector('.single-up-price')?.value ?? draftSingleUpgrades[uIdx].price;
+          }
+        });
+      }
 
       if (draftSecondaryVariation) {
         const secTitleEl = modal.querySelector('#sec-var-title');
@@ -3437,12 +3657,27 @@ export function renderPosView(container, store, categories, items, supabase, dem
             step.options[oIdx].name = optRow.querySelector('.opt-name-input')?.value ?? step.options[oIdx].name;
             step.options[oIdx].price = optRow.querySelector('.opt-price-input')?.value ?? step.options[oIdx].price;
             step.options[oIdx].include_free = !!optRow.querySelector('.opt-free-cb')?.checked;
+            optRow.querySelectorAll('[data-opt-up-row]').forEach(uRow => {
+              const uIdx = Number(uRow.getAttribute('data-opt-up-row'));
+              if (step.options[oIdx].upgrades?.[uIdx]) {
+                step.options[oIdx].upgrades[uIdx].name = uRow.querySelector('.opt-up-name')?.value ?? step.options[oIdx].upgrades[uIdx].name;
+                step.options[oIdx].upgrades[uIdx].price = uRow.querySelector('.opt-up-price')?.value ?? step.options[oIdx].upgrades[uIdx].price;
+              }
+            });
           }
         });
       });
     }
 
+    const openStepDetails = new Set();
+
     function renderModalBody() {
+      modal.querySelectorAll('[data-step-card] details[open]').forEach(d => {
+        openStepDetails.add(Number(d.closest('[data-step-card]').getAttribute('data-step-card')));
+      });
+      modal.querySelectorAll('[data-step-card] details:not([open])').forEach(d => {
+        openStepDetails.delete(Number(d.closest('[data-step-card]').getAttribute('data-step-card')));
+      });
       modal.innerHTML = `
         <div class="bg-white w-full max-w-xl rounded-t-3xl sm:rounded-3xl p-5 sm:p-6 shadow-2xl space-y-4 max-h-[92vh] overflow-y-auto safe-bottom">
           <div class="w-10 h-1 bg-slate-300 rounded-full mx-auto mb-1 sm:hidden shrink-0"></div>
@@ -3452,20 +3687,18 @@ export function renderPosView(container, store, categories, items, supabase, dem
           </div>
 
           <div class="space-y-4 text-sm">
-            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label class="block text-xs font-bold text-slate-700 mb-1">${t('field_item_name', currentLang)} *</label>
-                <input type="text" id="item-name" value="${escapeHtml(draftName)}" placeholder="Ex: Tacos 2 Viandes, Pizza Reine..." class="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:ring-2 focus:ring-orange-500 text-sm">
-              </div>
+            <div>
+              <label class="block text-xs font-bold text-slate-700 mb-1">${t('field_item_cat', currentLang)} *</label>
+              <select id="item-cat" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:ring-2 focus:ring-orange-500 text-sm bg-white">
+                ${byCatalogName(categories).map(c => `
+                  <option value="${c.id}" ${draftCatId === c.id ? 'selected' : ''}>${escapeHtml(c.name)}</option>
+                `).join('')}
+              </select>
+            </div>
 
-              <div>
-                <label class="block text-xs font-bold text-slate-700 mb-1">${t('field_item_cat', currentLang)} *</label>
-                <select id="item-cat" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:ring-2 focus:ring-orange-500 text-sm bg-white">
-                  ${byCatalogName(categories).map(c => `
-                    <option value="${c.id}" ${draftCatId === c.id ? 'selected' : ''}>${escapeHtml(c.name)}</option>
-                  `).join('')}
-                </select>
-              </div>
+            <div>
+              <label class="block text-xs font-bold text-slate-700 mb-1">${t('field_item_name', currentLang)} *</label>
+              <input type="text" id="item-name" value="${escapeHtml(draftName)}" placeholder="Ex: Tacos 2 Viandes, Pizza Reine..." class="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:ring-2 focus:ring-orange-500 text-sm">
             </div>
 
             <div>
@@ -3498,28 +3731,80 @@ export function renderPosView(container, store, categories, items, supabase, dem
               </button>
             </div>
 
-            <!-- Interactive Variations / Formats Builder -->
+            <!-- Price Section: single price by default, expandable to variant/size prices and upgrades -->
             <div class="p-3.5 bg-slate-50 rounded-2xl border border-slate-200 space-y-3">
-              <label class="block text-xs font-extrabold text-slate-800">${say('Prix et formats','Price and sizes')}</label>
-
-              <div class="space-y-2">
-                ${catalogEntriesByName(draftVariations).map(([idx, v]) => `
-                  <div data-var-row="${idx}" class="flex items-center gap-2 bg-white p-2 rounded-xl border border-slate-200">
-                    <input type="text" value="${escapeHtml(v.name)}" placeholder="Ex: Small, Seul, Normal..." class="var-name-input flex-1 min-w-0 px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs font-semibold focus:ring-2 focus:ring-orange-500">
-                    <div class="relative w-24 shrink-0">
-                      <input type="number" step="0.10" min="0" value="${escapeHtml(v.price)}" placeholder="0.00" class="var-price-input w-full pl-2.5 pr-6 py-1.5 rounded-lg border border-slate-200 text-xs font-bold text-right focus:ring-2 focus:ring-orange-500">
-                      <span class="absolute right-2 top-1/2 -translate-y-1/2 text-[11px] font-bold text-slate-400">€</span>
-                    </div>
-                    ${draftVariations.length > 1 ? `
-                      <button type="button" data-remove-var="${idx}" class="p-1.5 text-red-500 hover:bg-red-50 rounded-lg text-xs font-bold shrink-0" title="${t('delete', currentLang)}">✕</button>
-                    ` : ''}
+              ${!useVariantPrices ? `
+                <div class="flex items-center justify-between gap-2">
+                  <label for="item-price" class="block text-xs font-extrabold text-slate-800">${say('Prix', 'Price')} *</label>
+                </div>
+                <div class="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+                  <div class="relative flex-1">
+                    <input type="number" step="0.10" min="0" id="item-price" value="${escapeHtml(draftSinglePrice)}" placeholder="0.00" class="w-full pl-3.5 pr-8 py-2.5 rounded-xl border border-slate-200 bg-white text-sm font-bold text-right focus:ring-2 focus:ring-orange-500">
+                    <span class="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-bold text-slate-400">€</span>
                   </div>
-                `).join('')}
-              </div>
+                  <button type="button" id="open-size-variants-btn" class="px-3.5 py-2.5 border border-dashed border-orange-400 hover:border-orange-500 bg-orange-50 hover:bg-orange-100 text-orange-700 rounded-xl text-xs font-bold transition-colors whitespace-nowrap">
+                    + ${say('Ajouter un prix variante', 'Add variant price')}
+                  </button>
+                </div>
+                <div class="pt-1.5 border-t border-slate-200/80 space-y-1.5">
+                  ${draftSingleUpgrades.map((u, uIdx) => `
+                    <div data-single-up-row="${uIdx}" class="flex items-center gap-1.5 pl-1">
+                      <span class="text-amber-600 font-bold text-xs shrink-0">↳</span>
+                      <input type="text" value="${escapeHtml(u.name)}" placeholder="${say('Ex: Big, XL, Double...', 'Ex: Big, XL, Double...')}" class="single-up-name flex-1 min-w-0 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-semibold focus:ring-2 focus:ring-amber-500">
+                      <div class="relative w-24 shrink-0">
+                        <input type="number" step="0.10" min="0" value="${escapeHtml(u.price)}" placeholder="1.00" class="single-up-price w-full pl-2 pr-7 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-bold text-right focus:ring-2 focus:ring-amber-500">
+                        <span class="absolute right-2 top-1/2 -translate-y-1/2 text-[10px] font-bold text-slate-400">+€</span>
+                      </div>
+                      <button type="button" data-remove-single-up="${uIdx}" class="px-2 py-1 text-red-500 hover:bg-red-50 rounded-lg text-xs font-bold shrink-0">✕</button>
+                    </div>
+                  `).join('')}
+                  <button type="button" id="add-single-up-btn" class="text-[11px] font-bold text-amber-700 hover:text-amber-800 bg-amber-50 hover:bg-amber-100 border border-dashed border-amber-300 rounded-lg px-2.5 py-1 transition-colors">
+                    + ${say('Upgrade (ex: Big +2€, XL +3€)', 'Upgrade (e.g. Big +2€, XL +3€)')}
+                  </button>
+                </div>
+              ` : `
+                <div class="flex items-center justify-between gap-2">
+                  <label class="block text-xs font-extrabold text-slate-800">${say('Prix et formats', 'Price and sizes')} *</label>
+                  <button type="button" id="use-single-price-btn" class="text-[11px] font-bold text-slate-500 hover:text-slate-800 underline">
+                    ${say('Prix unique', 'Single price')}
+                  </button>
+                </div>
 
-              <button type="button" id="add-variation-btn" class="w-full py-2 border border-dashed border-orange-300 hover:border-orange-500 bg-orange-50/50 hover:bg-orange-50 text-orange-700 rounded-xl text-xs font-bold transition-colors">
-                ${say('+ Ajouter un format','+ Add size')}
-              </button>
+                <div class="space-y-2">
+                  ${draftVariations.map((v, idx) => `
+                    <div data-var-row="${idx}" class="bg-white p-2 rounded-xl border border-slate-200 space-y-1.5">
+                      <div class="flex items-center gap-2">
+                        <input type="text" value="${escapeHtml(v.name)}" placeholder="${idx === 0 ? say('Ex: Small, Seul, Senior...', 'Ex: Small, Solo, Senior...') : say('Ex: Menu, Large, Mega...', 'Ex: Meal, Large, Mega...')}" class="var-name-input flex-1 min-w-0 px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs font-semibold focus:ring-2 focus:ring-orange-500">
+                        <div class="relative w-24 shrink-0">
+                          <input type="number" step="0.10" min="0" value="${escapeHtml(v.price)}" placeholder="0.00" class="var-price-input w-full pl-2.5 pr-6 py-1.5 rounded-lg border border-slate-200 text-xs font-bold text-right focus:ring-2 focus:ring-orange-500">
+                          <span class="absolute right-2 top-1/2 -translate-y-1/2 text-[11px] font-bold text-slate-400">€</span>
+                        </div>
+                        <button type="button" data-remove-var="${idx}" class="p-1.5 text-red-500 hover:bg-red-50 rounded-lg text-xs font-bold shrink-0" title="${t('delete', currentLang)}">✕</button>
+                      </div>
+                      <div class="pl-2 space-y-1">
+                        ${(v.upgrades || []).map((u, uIdx) => `
+                          <div data-var-up-row="${uIdx}" class="flex items-center gap-1.5">
+                            <span class="text-amber-600 font-bold text-xs shrink-0">↳</span>
+                            <input type="text" value="${escapeHtml(u.name)}" placeholder="${say('Ex: Big, XL...', 'Ex: Big, XL...')}" class="var-up-name flex-1 min-w-0 px-2 py-1 rounded-lg border border-amber-200 bg-amber-50/30 text-xs font-semibold">
+                            <div class="relative w-20 shrink-0">
+                              <input type="number" step="0.10" min="0" value="${escapeHtml(u.price)}" placeholder="1.00" class="var-up-price w-full pl-1.5 pr-6 py-1 rounded-lg border border-amber-200 bg-amber-50/30 text-xs font-bold text-right">
+                              <span class="absolute right-1.5 top-1/2 -translate-y-1/2 text-[10px] font-bold text-slate-400">+€</span>
+                            </div>
+                            <button type="button" data-remove-var-up="${idx}:${uIdx}" class="px-1.5 py-0.5 text-red-500 hover:bg-red-50 rounded text-xs font-bold shrink-0">✕</button>
+                          </div>
+                        `).join('')}
+                        <button type="button" data-add-var-up="${idx}" class="text-[10px] font-bold text-amber-700 hover:text-amber-800 bg-amber-50 hover:bg-amber-100 border border-dashed border-amber-300 rounded-md px-2 py-0.5 transition-colors">
+                          + ${say('Upgrade', 'Upgrade')}
+                        </button>
+                      </div>
+                    </div>
+                  `).join('')}
+                </div>
+
+                <button type="button" id="add-variation-btn" class="w-full py-2 border border-dashed border-orange-300 hover:border-orange-500 bg-orange-50/50 hover:bg-orange-50 text-orange-700 rounded-xl text-xs font-bold transition-colors">
+                  ${say('+ Ajouter un format', '+ Add size')}
+                </button>
+              `}
             </div>
 
             ${draftSecondaryVariation ? `<div class="p-3 border rounded-xl space-y-3">
@@ -3561,7 +3846,7 @@ export function renderPosView(container, store, categories, items, supabase, dem
                     <p class="text-xs text-slate-500">${step.options.length} ${say('choix','choices')} · ${step.free_count} ${say('inclus','included')}</p></div>
                     <button type="button" class="text-red-600 px-2 py-1 text-xs" data-remove-step="${sIdx}">${say('Retirer','Remove')}</button>
                   </div>
-                  <details class="mt-1 text-xs"><summary class="text-orange-700 cursor-pointer font-bold py-1">${say('Personnaliser pour ce produit','Customize for this product')}</summary>
+                  <details class="mt-1 text-xs" ${openStepDetails.has(sIdx) ? 'open' : ''}><summary class="text-orange-700 cursor-pointer font-bold py-1">${say('Personnaliser pour ce produit','Customize for this product')}</summary>
                     <div class="space-y-2 pt-2">
                       <div class="flex items-center gap-2">
                         <span class="w-5 h-5 rounded-full bg-orange-100 text-orange-700 text-[10px] font-black flex items-center justify-center shrink-0">${sIdx + 1}</span>
@@ -3588,20 +3873,38 @@ export function renderPosView(container, store, categories, items, supabase, dem
                       <!-- Step Options -->
                       <div class="space-y-1.5">
                         ${catalogEntriesByName(step.options).map(([oIdx, opt]) => `
-                          <div data-opt-row="${oIdx}" class="flex items-center gap-1.5">
-                            ${variantImage(opt.image_url,26)}
-                            <input type="text" value="${escapeHtml(opt.name)}" placeholder="Ex: Algérienne, Grande frites..." class="opt-name-input flex-1 min-w-0 px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs">
-                            <label class="flex items-center gap-1 px-2 py-1.5 rounded-lg border border-slate-200 bg-slate-50 text-[10px] font-bold text-slate-700 cursor-pointer shrink-0" title="${currentLang === 'en' ? 'Include in free allowance' : 'Peut être inclus gratuitement'}">
-                              <input type="checkbox" class="opt-free-cb rounded text-emerald-600 focus:ring-emerald-500" ${opt.include_free !== false ? 'checked' : ''}>
-                              <span>${t('opt_include_free', currentLang)}</span>
-                            </label>
-                            <div class="relative w-20 shrink-0">
-                              <input type="number" step="0.10" min="0" value="${escapeHtml(opt.price)}" placeholder="0.00" class="opt-price-input w-full pl-1.5 pr-6 py-1.5 rounded-lg border border-slate-200 text-xs font-semibold text-right">
-                              <span class="absolute right-1.5 top-1/2 -translate-y-1/2 text-[10px] text-slate-400">€</span>
+                          <div data-opt-row="${oIdx}" class="space-y-1">
+                            <div class="flex items-center gap-1.5">
+                              ${variantImage(opt.image_url,26)}
+                              <input type="text" value="${escapeHtml(opt.name)}" placeholder="Ex: Algérienne, Grande frites..." class="opt-name-input flex-1 min-w-0 px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs">
+                              <label class="flex items-center gap-1 px-2 py-1.5 rounded-lg border border-slate-200 bg-slate-50 text-[10px] font-bold text-slate-700 cursor-pointer shrink-0" title="${currentLang === 'en' ? 'Include in free allowance' : 'Peut être inclus gratuitement'}">
+                                <input type="checkbox" class="opt-free-cb rounded text-emerald-600 focus:ring-emerald-500" ${opt.include_free !== false ? 'checked' : ''}>
+                                <span>${t('opt_include_free', currentLang)}</span>
+                              </label>
+                              <div class="relative w-20 shrink-0">
+                                <input type="number" step="0.10" min="0" value="${escapeHtml(opt.price)}" placeholder="0.00" class="opt-price-input w-full pl-1.5 pr-6 py-1.5 rounded-lg border border-slate-200 text-xs font-semibold text-right">
+                                <span class="absolute right-1.5 top-1/2 -translate-y-1/2 text-[10px] text-slate-400">€</span>
+                              </div>
+                              ${step.options.length > 1 ? `
+                                <button type="button" data-remove-opt="${sIdx}:${oIdx}" class="px-1.5 py-1 text-slate-400 hover:text-red-500 text-xs font-bold">✕</button>
+                              ` : ''}
                             </div>
-                            ${step.options.length > 1 ? `
-                              <button type="button" data-remove-opt="${sIdx}:${oIdx}" class="px-1.5 py-1 text-slate-400 hover:text-red-500 text-xs font-bold">✕</button>
-                            ` : ''}
+                            <div class="pl-4 space-y-1">
+                              ${(opt.upgrades || []).map((u, uIdx) => `
+                                <div data-opt-up-row="${uIdx}" class="flex items-center gap-1.5">
+                                  <span class="text-amber-600 font-bold text-[10px] shrink-0">↳</span>
+                                  <input type="text" value="${escapeHtml(u.name)}" placeholder="${say('Ex: XL...', 'Ex: XL...')}" class="opt-up-name flex-1 min-w-0 px-2 py-1 rounded-lg border border-amber-200 bg-amber-50/30 text-[11px] font-semibold">
+                                  <div class="relative w-20 shrink-0">
+                                    <input type="number" step="0.10" min="0" value="${escapeHtml(u.price)}" placeholder="1.00" class="opt-up-price w-full pl-1.5 pr-6 py-1 rounded-lg border border-amber-200 bg-amber-50/30 text-[11px] font-bold text-right">
+                                    <span class="absolute right-1.5 top-1/2 -translate-y-1/2 text-[10px] text-slate-400">+€</span>
+                                  </div>
+                                  <button type="button" data-remove-opt-up="${sIdx}:${oIdx}:${uIdx}" class="px-1 text-red-500 hover:bg-red-50 rounded text-[11px] font-bold">✕</button>
+                                </div>
+                              `).join('')}
+                              <button type="button" data-add-opt-up="${sIdx}:${oIdx}" class="text-[10px] font-bold text-amber-700 hover:underline">
+                                + ${say('Upgrade', 'Upgrade')}
+                              </button>
+                            </div>
                           </div>
                         `).join('')}
                       </div>
@@ -3666,20 +3969,84 @@ export function renderPosView(container, store, categories, items, supabase, dem
         renderModalBody();
       });
 
+      modal.querySelector('#open-size-variants-btn')?.addEventListener('click', () => {
+        syncTopFieldsFromDom();
+        useVariantPrices = true;
+        draftVariations = [
+          { name: '', price: draftSinglePrice || '', upgrades: [...draftSingleUpgrades] },
+          { name: '', price: '', upgrades: [] }
+        ];
+        draftSingleUpgrades = [];
+        renderModalBody();
+        modal.querySelector('[data-var-row="0"] .var-name-input')?.focus();
+      });
+
+      modal.querySelector('#add-single-up-btn')?.addEventListener('click', () => {
+        syncTopFieldsFromDom();
+        draftSingleUpgrades.push({ name: '', price: '1.00' });
+        renderModalBody();
+        modal.querySelector(`[data-single-up-row="${draftSingleUpgrades.length - 1}"] .single-up-name`)?.focus();
+      });
+
+      modal.querySelectorAll('[data-remove-single-up]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          syncTopFieldsFromDom();
+          draftSingleUpgrades.splice(Number(btn.getAttribute('data-remove-single-up')), 1);
+          renderModalBody();
+        });
+      });
+
+      modal.querySelector('#use-single-price-btn')?.addEventListener('click', () => {
+        syncTopFieldsFromDom();
+        const firstRow = draftVariations.find(v => String(v.price).trim() !== '') || draftVariations[0];
+        draftSinglePrice = String(firstRow?.price ?? draftSinglePrice ?? '');
+        draftSingleUpgrades = [...(firstRow?.upgrades || [])];
+        draftVariations = [];
+        useVariantPrices = false;
+        renderModalBody();
+        modal.querySelector('#item-price')?.focus();
+      });
+
       modal.querySelector('#add-variation-btn')?.addEventListener('click', () => {
         syncTopFieldsFromDom();
-        draftVariations.push({ name: '', price: '' });
+        draftVariations.push({ name: '', price: '', upgrades: [] });
         renderModalBody();
+        const rows = modal.querySelectorAll('[data-var-row]');
+        rows[rows.length - 1]?.querySelector('.var-name-input')?.focus();
+      });
+
+      modal.querySelectorAll('[data-add-var-up]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          syncTopFieldsFromDom();
+          const idx = Number(btn.getAttribute('data-add-var-up'));
+          if (!Array.isArray(draftVariations[idx].upgrades)) draftVariations[idx].upgrades = [];
+          draftVariations[idx].upgrades.push({ name: '', price: '1.00' });
+          renderModalBody();
+          modal.querySelector(`[data-var-row="${idx}"] [data-var-up-row="${draftVariations[idx].upgrades.length - 1}"] .var-up-name`)?.focus();
+        });
+      });
+
+      modal.querySelectorAll('[data-remove-var-up]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          syncTopFieldsFromDom();
+          const [idx, uIdx] = btn.getAttribute('data-remove-var-up').split(':').map(Number);
+          draftVariations[idx]?.upgrades?.splice(uIdx, 1);
+          renderModalBody();
+        });
       });
 
       modal.querySelectorAll('[data-remove-var]').forEach(btn => {
         btn.addEventListener('click', () => {
           syncTopFieldsFromDom();
           const idx = Number(btn.getAttribute('data-remove-var'));
-          if (draftVariations.length > 1) {
-            draftVariations.splice(idx, 1);
-            renderModalBody();
+          draftVariations.splice(idx, 1);
+          if (draftVariations.length <= 1) {
+            draftSinglePrice = String(draftVariations[0]?.price ?? draftSinglePrice ?? '');
+            draftSingleUpgrades = [...(draftVariations[0]?.upgrades || [])];
+            draftVariations = [];
+            useVariantPrices = false;
           }
+          renderModalBody();
         });
       });
 
@@ -3736,7 +4103,28 @@ export function renderPosView(container, store, categories, items, supabase, dem
         btn.addEventListener('click', () => {
           syncTopFieldsFromDom();
           const sIdx = Number(btn.getAttribute('data-add-opt'));
-          draftSteps[sIdx]?.options.push({ name: '', price: '0.50', include_free: true });
+          draftSteps[sIdx]?.options.push({ name: '', price: '0.50', include_free: true, upgrades: [] });
+          renderModalBody();
+        });
+      });
+
+      modal.querySelectorAll('[data-add-opt-up]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          syncTopFieldsFromDom();
+          const [sIdx, oIdx] = btn.getAttribute('data-add-opt-up').split(':').map(Number);
+          const opt = draftSteps[sIdx]?.options?.[oIdx];
+          if (!opt) return;
+          if (!Array.isArray(opt.upgrades)) opt.upgrades = [];
+          opt.upgrades.push({ name: '', price: '1.00' });
+          renderModalBody();
+        });
+      });
+
+      modal.querySelectorAll('[data-remove-opt-up]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          syncTopFieldsFromDom();
+          const [sIdx, oIdx, uIdx] = btn.getAttribute('data-remove-opt-up').split(':').map(Number);
+          draftSteps[sIdx]?.options?.[oIdx]?.upgrades?.splice(uIdx, 1);
           renderModalBody();
         });
       });
@@ -3761,28 +4149,53 @@ export function renderPosView(container, store, categories, items, supabase, dem
         if (!name) return alert('Veuillez renseigner un nom pour cet article.');
         if (!catId) return alert('Veuillez sélectionner une catégorie.');
 
-        const parsedVars = draftVariations
-          .map(v => ({ name: (v.name || '').trim(), price: parseFloat(v.price) }))
-          .filter(v => !isNaN(v.price) && v.price >= 0);
-
-        if (parsedVars.length === 0) {
-          return alert('Veuillez renseigner au moins un prix valide.');
-        }
-
         let sizes = [];
-        let basePrice = parsedVars[0].price;
+        let basePrice = 0;
 
-        if (parsedVars.length === 1) {
-          const singleName = parsedVars[0].name;
-          if (singleName && !['standard', 'unique'].includes(singleName.toLowerCase())) {
-            sizes = [{ name: singleName, price: parsedVars[0].price }];
+        if (!useVariantPrices) {
+          const singlePrice = parseFloat(draftSinglePrice);
+          if (isNaN(singlePrice) || singlePrice < 0) {
+            return alert(say('Veuillez renseigner un prix valide.', 'Please enter a valid price.'));
+          }
+          basePrice = singlePrice;
+          const cleanSingleUps = cleanUpgradesList(draftSingleUpgrades);
+          if (cleanSingleUps.length > 0) {
+            if (new Set(cleanSingleUps.map(u => u.name.toLowerCase())).size !== cleanSingleUps.length) {
+              return alert(say('Nom d’upgrade en double.', 'Duplicate upgrade name.'));
+            }
+            sizes = [{ name: 'Standard', price: basePrice, upgrades: cleanSingleUps }];
           }
         } else {
-          sizes = parsedVars.map((v, i) => ({
-            name: v.name || `Format ${i + 1}`,
-            price: v.price
-          }));
-          basePrice = Math.min(...sizes.map(s => s.price));
+          const parsedVars = draftVariations
+            .map(v => ({
+              name: (v.name || '').trim(),
+              price: parseFloat(v.price),
+              upgrades: cleanUpgradesList(v.upgrades)
+            }))
+            .filter(v => !isNaN(v.price) && v.price >= 0);
+
+          if (parsedVars.length === 0) {
+            return alert(say('Veuillez renseigner au moins un prix valide.', 'Please enter at least one valid price.'));
+          }
+
+          if (parsedVars.some(v => new Set(v.upgrades.map(u => u.name.toLowerCase())).size !== v.upgrades.length)) {
+            return alert(say('Nom d’upgrade en double dans un même format.', 'Duplicate upgrade name in the same size.'));
+          }
+
+          if (parsedVars.length === 1) {
+            basePrice = parsedVars[0].price;
+            if (parsedVars[0].upgrades.length > 0) {
+              sizes = [{ name: parsedVars[0].name || 'Standard', price: basePrice, upgrades: parsedVars[0].upgrades }];
+            }
+          } else {
+            if (parsedVars.some(v => !v.name)) {
+              return alert(say('Veuillez donner un nom à chaque format (ex: Small, Large, Menu).', 'Please enter a name for each size (e.g. Small, Large, Meal).'));
+            }
+            sizes = parsedVars.map(v => v.upgrades.length > 0
+              ? { name: v.name, price: v.price, upgrades: v.upgrades }
+              : { name: v.name, price: v.price });
+            basePrice = Math.min(...sizes.map(s => s.price));
+          }
         }
 
         // Clean secondary_variation
@@ -3804,15 +4217,23 @@ export function renderPosView(container, store, categories, items, supabase, dem
         for (const step of draftSteps) {
           const title = (step.title || '').trim();
           const cleanOpts = (step.options || [])
-            .map(o => ({
-              ...o,
-              name: (o.name || '').trim(),
-              price: Math.max(0, parseFloat(o.price) || 0),
-              include_free: o.include_free !== false
-            }))
+            .map(o => {
+              const cleanedUps = cleanUpgradesList(o.upgrades);
+              const next = {
+                ...o,
+                name: (o.name || '').trim(),
+                price: Math.max(0, parseFloat(o.price) || 0),
+                include_free: o.include_free !== false
+              };
+              if (cleanedUps.length) next.upgrades = cleanedUps;
+              else delete next.upgrades;
+              return next;
+            })
             .filter(o => o.name.length > 0);
           if (new Set(cleanOpts.map(o=>o.name.toLowerCase())).size!==cleanOpts.length)
             return alert(say('Nom de variante en double','Duplicate option name'));
+          if (cleanOpts.some(o => o.upgrades && new Set(o.upgrades.map(u => u.name.toLowerCase())).size !== o.upgrades.length))
+            return alert(say('Nom d’upgrade en double dans une même variante.','Duplicate upgrade name in the same option.'));
           if (title && cleanOpts.length > 0) {
             const freeCount = Math.max(0, parseInt(step.free_count, 10) || 0);
             const effectiveType = freeCount > 1 ? 'multiple' : (step.type === 'multiple' ? 'multiple' : 'single');
@@ -3975,6 +4396,14 @@ export function renderPosView(container, store, categories, items, supabase, dem
     printHtmlContent(el.innerHTML, title, isThermal);
   }
 
+  function formatPaymentMethod(method) {
+    const normalized = String(method || '').trim().toLowerCase();
+    const en = currentLang === 'en';
+    if (normalized === 'cash') return en ? 'Cash' : 'Espèces';
+    if (normalized === 'card') return en ? 'Card' : 'Carte';
+    return '';
+  }
+
   function royalTicket(order, lines) {
     const en = currentLang === 'en';
     const mode = order.order_type;
@@ -4005,6 +4434,7 @@ export function renderPosView(container, store, categories, items, supabase, dem
       </div>`);
     }
     const discount = Number(order.discount_amount || 0);
+    const paymentLabel = formatPaymentMethod(order.payment_method);
     return `<style>
       .rf-slip { color:#000; font:400 ${rollWidth === 80 ? 15 : 13}px/1.26 Arial,sans-serif; overflow-wrap:anywhere; }
       .rf-slip .rf-head { text-align:center; font-weight:700; font-size:1.25em; }
@@ -4021,9 +4451,11 @@ export function renderPosView(container, store, categories, items, supabase, dem
       .rf-slip .rf-group { break-after:avoid; }
       .rf-slip .rf-options { padding-left:3mm; font-size:.95em; }
       .rf-slip .rf-options div::before { content:"• "; }
+      .rf-slip .rf-options div.rf-size-opt::before { content:none; }
       .rf-slip .rf-options * { color:#000; }
       .rf-slip .rf-total { font-weight:700; font-size:1.2em; }
       .rf-slip .rf-foot { text-align:center; margin-top:2mm; font-weight:700; }
+      .rf-slip .rf-pay-small { text-align:center; font-size:.82em; font-weight:400; margin-bottom:1.2mm; }
     </style>
     <div class="rf-slip">
       <div class="rf-head">
@@ -4044,7 +4476,10 @@ export function renderPosView(container, store, categories, items, supabase, dem
       <div class="rf-block">${en ? 'Submitted' : 'Commande du'} ${day} · ${time}
         ${order.customer_name && order.customer_name !== 'Comptoir' ? `<div>${en ? 'Customer' : 'Client'} : ${escapeHtml(order.customer_name)}</div>` : ''}
       </div>
-      <div class="rf-block rf-foot">${en ? 'Thank you for your order!' : 'Merci pour votre commande !'}</div>
+      <div class="rf-block rf-foot">
+        ${paymentLabel ? `<div class="rf-pay-small">${t('receipt_method', currentLang)} ${escapeHtml(paymentLabel)}</div>` : ''}
+        ${en ? 'Thank you for your order!' : 'Merci pour votre commande !'}
+      </div>
     </div>`;
   }
 
@@ -4055,6 +4490,7 @@ export function renderPosView(container, store, categories, items, supabase, dem
     const orderDate = new Date(order.created_at || Date.now());
     const formattedDate = orderDate.toLocaleDateString('fr-FR');
     const formattedTime = orderDate.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+    const paymentLabel = formatPaymentMethod(order.payment_method);
 
     return `
             <div class="center bold text-base uppercase" style="font-size: 19px; letter-spacing: 0.5px;">${escapeHtml(store.name)}</div>
@@ -4066,12 +4502,14 @@ export function renderPosView(container, store, categories, items, supabase, dem
             <div class="sep"></div>
 
             <!-- Items -->
-            ${orderLines.map(line => `
+            ${orderLines.map(line => {
+              const printableSize = getPrintableSize(line);
+              return `
               <div class="row">
                 <span class="bold">${line.quantity || 1}x ${escapeHtml(line.name || line.item_name)}</span>
                 <span class="bold">${Number(line.total_price || (line.unit_price * (line.quantity || 1))).toFixed(2)} €</span>
               </div>
-              ${line.selected_size ? `<div class="text-[10px] text-slate-600 pl-2">- ${escapeHtml(line.selected_size)}</div>` : ""}
+              ${printableSize ? `<div class="text-[10px] text-slate-600 pl-2">+ ${escapeHtml(printableSize)}</div>` : ""}
               ${line.selected_secondary ? `<div class="text-[10px] text-slate-600 pl-2">- ${escapeHtml(line.selected_secondary)}</div>` : ""}
               ${Array.isArray(line.selected_options) && line.selected_options.length > 0
                 ? line.selected_options.map(g => `<div class="text-[10px] text-slate-600 pl-2">- ${escapeHtml(g.step)}: ${(g.choices || []).map(c => escapeHtml(c.name)).join(", ")}${Number(g.extra_surcharge) > 0 ? ` (+${Number(g.extra_surcharge).toFixed(2)}€)` : ""}</div>`).join("")
@@ -4081,7 +4519,8 @@ export function renderPosView(container, store, categories, items, supabase, dem
                 `
               }
               ${line.notes ? `<div class="text-[10px] bold pl-2">* ${escapeHtml(line.notes)}</div>` : ""}
-            `).join("")}
+            `;
+            }).join("")}
 
             <div class="sep"></div>
 
@@ -4102,6 +4541,11 @@ export function renderPosView(container, store, categories, items, supabase, dem
               <span>${totalTtc.toFixed(2)} €</span>
             </div>
             <div class="sep"></div>
+            ${paymentLabel ? `
+              <div class="center" style="font-size: 11px; margin-top: 4px;">
+                ${t('receipt_method', currentLang)} ${escapeHtml(paymentLabel)}
+              </div>
+            ` : ""}
             <div class="center text-[11px]" style="margin-top: 6px;">
               ${currentLang === "en" ? "Thank you for your order!" : "Merci pour votre commande !"}
             </div>
@@ -4159,6 +4603,300 @@ export function renderPosView(container, store, categories, items, supabase, dem
     modal.querySelector('#print-receipt-btn')?.addEventListener('click', () => {
       printElementContent('thermal-receipt-content', `Note_${displayOrderNumber(order)}_${store.slug}`);
     });
+  }
+
+  // Floating Calculator Overlay (non-blocking, toggled from top bar)
+  function calcOpSymbol(op) {
+    if (op === '+') return '+';
+    if (op === '-') return '−';
+    if (op === '*') return '×';
+    if (op === '/') return '÷';
+    return '';
+  }
+
+  function computeCalc(a, b, op) {
+    if (op === '+') return a + b;
+    if (op === '-') return a - b;
+    if (op === '*') return a * b;
+    if (op === '/') return b === 0 ? null : a / b;
+    return b;
+  }
+
+  function formatCalcNumber(val) {
+    if (!Number.isFinite(val)) return 'Error';
+    const rounded = Math.round(val * 1e10) / 1e10;
+    const normalized = Object.is(rounded, -0) ? 0 : rounded;
+    const str = String(normalized);
+    return str.length > 14 ? Number(normalized.toPrecision(10)).toString() : str;
+  }
+
+  function updateCalcButtonState() {
+    const btn = container.querySelector('#toggle-calculator-btn');
+    if (!btn) return;
+    btn.setAttribute('aria-pressed', String(calcState.open));
+    btn.className = `px-2.5 sm:px-3 py-2 rounded-xl border text-xs font-extrabold flex items-center gap-1.5 transition-all active:scale-95 ${calcState.open ? 'bg-orange-600 text-white border-orange-500 shadow-md shadow-orange-600/30' : 'bg-slate-800 hover:bg-slate-700 text-white border-slate-600'}`;
+  }
+
+  function syncCalculatorDisplay() {
+    const panel = document.getElementById('pos-calculator-panel');
+    if (!panel) return;
+    const exprEl = panel.querySelector('#pos-calc-expr');
+    const dispEl = panel.querySelector('#pos-calc-display');
+    if (exprEl) exprEl.textContent = calcState.expr || '\u00a0';
+    if (dispEl) dispEl.textContent = calcState.display;
+  }
+
+  function syncCalculatorHeaderLabel() {
+    const panel = document.getElementById('pos-calculator-panel');
+    if (!panel) return;
+    const titleEl = panel.querySelector('#pos-calc-title');
+    if (titleEl) titleEl.textContent = say('Calculatrice', 'Calculator');
+    const closeBtn = panel.querySelector('#pos-calc-close');
+    if (closeBtn) closeBtn.setAttribute('aria-label', t('close', currentLang));
+  }
+
+  function handleCalcKey(key) {
+    if (key >= '0' && key <= '9') {
+      if (calcState.display === 'Error' || calcState.resetNext) {
+        if (calcState.display === 'Error') calcState.expr = '';
+        calcState.display = key;
+        calcState.resetNext = false;
+      } else if (calcState.display === '0') {
+        calcState.display = key;
+      } else if (calcState.display.replace('-', '').length < 14) {
+        calcState.display += key;
+      }
+      syncCalculatorDisplay();
+      return;
+    }
+
+    if (key === '.') {
+      if (calcState.display === 'Error' || calcState.resetNext) {
+        if (calcState.display === 'Error') calcState.expr = '';
+        calcState.display = '0.';
+        calcState.resetNext = false;
+      } else if (!calcState.display.includes('.')) {
+        calcState.display += '.';
+      }
+      syncCalculatorDisplay();
+      return;
+    }
+
+    if (key === 'C') {
+      calcState.display = '0';
+      calcState.prev = null;
+      calcState.op = null;
+      calcState.resetNext = false;
+      calcState.expr = '';
+      syncCalculatorDisplay();
+      return;
+    }
+
+    if (key === 'BS') {
+      if (calcState.display === 'Error' || calcState.resetNext) {
+        calcState.display = '0';
+        calcState.resetNext = false;
+      } else {
+        const next = calcState.display.slice(0, -1);
+        calcState.display = (next === '' || next === '-') ? '0' : next;
+      }
+      syncCalculatorDisplay();
+      return;
+    }
+
+    if (key === 'SIGN') {
+      if (calcState.display === 'Error' || calcState.display === '0') return;
+      calcState.display = calcState.display.startsWith('-')
+        ? calcState.display.slice(1)
+        : `-${calcState.display}`;
+      syncCalculatorDisplay();
+      return;
+    }
+
+    if (key === '%') {
+      if (calcState.display === 'Error') return;
+      const curr = Number(calcState.display);
+      const nextVal = (calcState.prev !== null && (calcState.op === '+' || calcState.op === '-'))
+        ? calcState.prev * (curr / 100)
+        : curr / 100;
+      calcState.display = formatCalcNumber(nextVal);
+      calcState.resetNext = true;
+      syncCalculatorDisplay();
+      return;
+    }
+
+    if (key === '+' || key === '-' || key === '*' || key === '/') {
+      if (calcState.display === 'Error') {
+        handleCalcKey('C');
+        return;
+      }
+      const curr = Number(calcState.display);
+      if (calcState.op && !calcState.resetNext && calcState.prev !== null) {
+        const res = computeCalc(calcState.prev, curr, calcState.op);
+        if (res === null) {
+          calcState.display = 'Error';
+          calcState.prev = null;
+          calcState.op = null;
+          calcState.expr = '';
+          calcState.resetNext = true;
+          syncCalculatorDisplay();
+          return;
+        }
+        calcState.prev = res;
+        calcState.display = formatCalcNumber(res);
+      } else {
+        calcState.prev = curr;
+      }
+      calcState.op = key;
+      calcState.resetNext = true;
+      calcState.expr = `${formatCalcNumber(calcState.prev)} ${calcOpSymbol(key)}`;
+      syncCalculatorDisplay();
+      return;
+    }
+
+    if (key === '=') {
+      if (calcState.op === null || calcState.prev === null || calcState.display === 'Error') return;
+      const curr = Number(calcState.display);
+      const res = computeCalc(calcState.prev, curr, calcState.op);
+      calcState.expr = `${formatCalcNumber(calcState.prev)} ${calcOpSymbol(calcState.op)} ${formatCalcNumber(curr)} =`;
+      calcState.display = res === null ? 'Error' : formatCalcNumber(res);
+      calcState.prev = null;
+      calcState.op = null;
+      calcState.resetNext = true;
+      syncCalculatorDisplay();
+    }
+  }
+
+  function onCalcKeydown(e) {
+    if (!calcState.open || e.ctrlKey || e.metaKey || e.altKey) return;
+    const tag = e.target?.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || e.target?.isContentEditable) return;
+    if (e.key === 'Enter' && e.target?.closest?.('button, a')) return;
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      closeCalculator();
+      return;
+    }
+    if (e.key >= '0' && e.key <= '9') { e.preventDefault(); handleCalcKey(e.key); }
+    else if (e.key === '.' || e.key === ',') { e.preventDefault(); handleCalcKey('.'); }
+    else if (e.key === '+' || e.key === '-' || e.key === '*' || e.key === '/' || e.key === '%') { e.preventDefault(); handleCalcKey(e.key); }
+    else if (e.key === 'Enter' || e.key === '=') { e.preventDefault(); handleCalcKey('='); }
+    else if (e.key === 'Backspace') { e.preventDefault(); handleCalcKey('BS'); }
+    else if (e.key === 'Delete' || e.key === 'c' || e.key === 'C') { e.preventDefault(); handleCalcKey('C'); }
+  }
+
+  function closeCalculator() {
+    calcState.open = false;
+    document.getElementById('pos-calculator-panel')?.remove();
+    window.removeEventListener('keydown', onCalcKeydown);
+    updateCalcButtonState();
+  }
+
+  function openCalculator() {
+    calcState.open = true;
+    document.getElementById('pos-calculator-panel')?.remove();
+
+    const panel = document.createElement('div');
+    panel.id = 'pos-calculator-panel';
+    panel.setAttribute('role', 'dialog');
+    panel.setAttribute('aria-label', say('Calculatrice', 'Calculator'));
+    panel.className = 'fixed bg-slate-900 text-white rounded-2xl shadow-2xl border border-slate-700 overflow-hidden select-none';
+    panel.style.width = 'min(280px, calc(100vw - 24px))';
+    panel.style.zIndex = '60';
+    if (calcState.pos) {
+      const left = Math.min(Math.max(8, calcState.pos.left), Math.max(8, window.innerWidth - 288));
+      const top = Math.min(Math.max(8, calcState.pos.top), Math.max(8, window.innerHeight - 120));
+      panel.style.left = `${left}px`;
+      panel.style.top = `${top}px`;
+    } else {
+      const headerRect = container.querySelector('header')?.getBoundingClientRect();
+      const topPx = headerRect ? Math.min(headerRect.bottom + 8, Math.max(8, window.innerHeight - 380)) : 68;
+      panel.style.top = `${topPx}px`;
+      panel.style.right = '12px';
+    }
+
+    const numBtn = 'h-12 rounded-xl bg-slate-800 hover:bg-slate-700 active:scale-95 text-white font-bold text-lg transition-all';
+    const fnBtn = 'h-12 rounded-xl bg-slate-700 hover:bg-slate-600 active:scale-95 text-slate-100 font-bold text-sm transition-all';
+    const opBtn = 'h-12 rounded-xl bg-orange-600 hover:bg-orange-500 active:scale-95 text-white font-black text-xl transition-all';
+
+    panel.innerHTML = `
+      <div id="pos-calc-drag-handle" class="flex items-center justify-between px-3.5 py-2.5 bg-slate-950/70 border-b border-slate-800 cursor-move touch-none">
+        <span id="pos-calc-title" class="text-xs font-black tracking-wide uppercase text-slate-200">${say('Calculatrice', 'Calculator')}</span>
+        <button id="pos-calc-close" type="button" aria-label="${t('close', currentLang)}" class="w-7 h-7 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white flex items-center justify-center text-sm font-bold transition-colors">✕</button>
+      </div>
+      <div class="p-3 space-y-2.5">
+        <div class="bg-slate-950 rounded-xl px-3.5 py-2.5 text-right border border-slate-800">
+          <div id="pos-calc-expr" class="text-[11px] text-slate-400 font-mono min-h-[16px] truncate">&nbsp;</div>
+          <div id="pos-calc-display" class="text-3xl font-black tabular-nums tracking-tight text-white truncate">0</div>
+        </div>
+        <div class="grid grid-cols-4 gap-2">
+          <button type="button" data-calc-key="C" class="${fnBtn} text-red-300">C</button>
+          <button type="button" data-calc-key="BS" class="${fnBtn}" aria-label="Backspace">⌫</button>
+          <button type="button" data-calc-key="%" class="${fnBtn}">%</button>
+          <button type="button" data-calc-key="/" class="${opBtn}">÷</button>
+
+          <button type="button" data-calc-key="7" class="${numBtn}">7</button>
+          <button type="button" data-calc-key="8" class="${numBtn}">8</button>
+          <button type="button" data-calc-key="9" class="${numBtn}">9</button>
+          <button type="button" data-calc-key="*" class="${opBtn}">×</button>
+
+          <button type="button" data-calc-key="4" class="${numBtn}">4</button>
+          <button type="button" data-calc-key="5" class="${numBtn}">5</button>
+          <button type="button" data-calc-key="6" class="${numBtn}">6</button>
+          <button type="button" data-calc-key="-" class="${opBtn}">−</button>
+
+          <button type="button" data-calc-key="1" class="${numBtn}">1</button>
+          <button type="button" data-calc-key="2" class="${numBtn}">2</button>
+          <button type="button" data-calc-key="3" class="${numBtn}">3</button>
+          <button type="button" data-calc-key="+" class="${opBtn}">+</button>
+
+          <button type="button" data-calc-key="SIGN" class="${fnBtn}">±</button>
+          <button type="button" data-calc-key="0" class="${numBtn}">0</button>
+          <button type="button" data-calc-key="." class="${numBtn}">.</button>
+          <button type="button" data-calc-key="=" class="h-12 rounded-xl bg-emerald-600 hover:bg-emerald-500 active:scale-95 text-white font-black text-xl transition-all">=</button>
+        </div>
+      </div>
+    `;
+
+    document.body.appendChild(panel);
+    syncCalculatorDisplay();
+    updateCalcButtonState();
+
+    panel.querySelector('#pos-calc-close')?.addEventListener('click', closeCalculator);
+    panel.querySelectorAll('[data-calc-key]').forEach(btn => {
+      btn.addEventListener('click', () => handleCalcKey(btn.getAttribute('data-calc-key')));
+    });
+
+    // Pointer-based dragging by the title bar
+    const handle = panel.querySelector('#pos-calc-drag-handle');
+    let dragOffset = null;
+    handle?.addEventListener('pointerdown', (e) => {
+      if (e.target.closest('#pos-calc-close')) return;
+      const rect = panel.getBoundingClientRect();
+      dragOffset = { x: e.clientX - rect.left, y: e.clientY - rect.top };
+      panel.style.right = 'auto';
+      panel.style.left = `${rect.left}px`;
+      panel.style.top = `${rect.top}px`;
+      handle.setPointerCapture?.(e.pointerId);
+    });
+    handle?.addEventListener('pointermove', (e) => {
+      if (!dragOffset) return;
+      const left = Math.min(Math.max(8, e.clientX - dragOffset.x), Math.max(8, window.innerWidth - panel.offsetWidth - 8));
+      const top = Math.min(Math.max(8, e.clientY - dragOffset.y), Math.max(8, window.innerHeight - 60));
+      panel.style.left = `${left}px`;
+      panel.style.top = `${top}px`;
+      calcState.pos = { left, top };
+    });
+    const endDrag = () => { dragOffset = null; };
+    handle?.addEventListener('pointerup', endDrag);
+    handle?.addEventListener('pointercancel', endDrag);
+
+    window.addEventListener('keydown', onCalcKeydown);
+  }
+
+  function toggleCalculator() {
+    if (calcState.open) closeCalculator();
+    else openCalculator();
   }
 
   // Official Daily Z-Report Modal

@@ -12,8 +12,9 @@ export function renderMenuView(container, store, categories, items, supabase, de
   let customizerItem = null;
   let customizerSteps = [];
   let selectedSize = null;
+  let selectedSizeUpgrade = null;
   let selectedSecondary = null;
-  let selectedStepChoices = {}; // { [stepIdx]: Array<{ name, price, include_free }> }
+  let selectedStepChoices = {}; // { [stepIdx]: Array<{ name, price, include_free, upgrade }> }
   let itemNote = '';
   let itemQty = 1;
   let isCartOpen = false;
@@ -73,12 +74,35 @@ export function renderMenuView(container, store, categories, items, supabase, de
     return cart.reduce((sum, line) => sum + line.quantity, 0);
   }
 
+  function cleanUpgradesList(list) {
+    if (!Array.isArray(list)) return [];
+    return list
+      .map(u => ({ name: String(u?.name || '').trim(), price: Number(u?.price ?? 0) }))
+      .filter(u => u.name.length > 0 && Number.isFinite(u.price) && u.price >= 0);
+  }
+
+  function formatPickLabel(pick) {
+    const base = String(pick?.name || '').trim();
+    const up = String(pick?.upgrade?.name || '').trim();
+    return up ? `${base} · ${up}` : base;
+  }
+
+  function formatSelectedSizeLabel(size, sizeUpgrade, singleSizeItem = false) {
+    const base = String(size?.name || '').trim();
+    const isPlaceholder = !base || ['standard', 'unique', 'format 1'].includes(base.toLowerCase());
+    const up = String(sizeUpgrade?.name || '').trim();
+    if (up) return isPlaceholder ? up : `${base} · ${up}`;
+    if (singleSizeItem || isPlaceholder) return isPlaceholder ? null : (singleSizeItem ? null : base);
+    return base || null;
+  }
+
   function openCustomizer(item) {
     customizerItem = item;
     customizerSteps = getItemSteps(item);
     itemQty = 1;
     itemNote = '';
     selectedStepChoices = {};
+    selectedSizeUpgrade = null;
 
     // Default size
     if (item.sizes && item.sizes.length > 0) {
@@ -99,7 +123,7 @@ export function renderMenuView(container, store, categories, items, supabase, de
     customizerSteps.forEach((step, idx) => {
       if ((step.required || step.id === 'legacy_sauce') && step.type === 'single' && step.options && step.options.length > 0) {
         const firstOpt = step.options[0];
-        selectedStepChoices[idx] = [{ name: firstOpt.name, price: Number(firstOpt.price || 0), include_free: firstOpt.include_free !== false }];
+        selectedStepChoices[idx] = [{ name: firstOpt.name, price: Number(firstOpt.price || 0), include_free: firstOpt.include_free !== false, upgrade: null }];
       } else {
         selectedStepChoices[idx] = [];
       }
@@ -121,6 +145,9 @@ export function renderMenuView(container, store, categories, items, supabase, de
         const fallback = (opt.include_free !== false && optPrice === 0) ? Math.max(0, Number(step.extra_price || 0)) : 0;
         total += (optPrice > 0 ? optPrice : fallback);
       }
+      if (opt.upgrade) {
+        total += Math.max(0, Number(opt.upgrade.price || 0));
+      }
     }
     return total;
   }
@@ -135,7 +162,8 @@ export function renderMenuView(container, store, categories, items, supabase, de
 
   function calculateModalPrice() {
     if (!customizerItem) return 0;
-    const base = selectedSize ? Number(selectedSize.price) : Number(customizerItem.price);
+    const base = (selectedSize ? Number(selectedSize.price) : Number(customizerItem.price))
+      + (selectedSizeUpgrade ? Math.max(0, Number(selectedSizeUpgrade.price || 0)) : 0);
     const sec = selectedSecondary ? Number(selectedSecondary.price || 0) : 0;
     return (base + sec + getStepsExtrasTotal()) * itemQty;
   }
@@ -154,7 +182,8 @@ export function renderMenuView(container, store, categories, items, supabase, de
       }
     }
 
-    const basePrice = selectedSize ? Number(selectedSize.price) : Number(customizerItem.price);
+    const basePrice = (selectedSize ? Number(selectedSize.price) : Number(customizerItem.price))
+      + (selectedSizeUpgrade ? Math.max(0, Number(selectedSizeUpgrade.price || 0)) : 0);
     const secPrice = selectedSecondary ? Number(selectedSecondary.price || 0) : 0;
     const unitPrice = basePrice + secPrice + getStepsExtrasTotal();
 
@@ -166,15 +195,22 @@ export function renderMenuView(container, store, categories, items, supabase, de
       const picks = selectedStepChoices[idx] || [];
       if (picks.length > 0) {
         const stepCost = calculateStepCost(step, picks);
+        const formattedChoices = picks.map(p => ({
+          name: formatPickLabel(p),
+          base_name: p.name,
+          price: Number(p.price || 0),
+          include_free: p.include_free !== false,
+          ...(p.upgrade ? { upgrade: { name: p.upgrade.name, price: Number(p.upgrade.price || 0) } } : {})
+        }));
         selectedOptions.push({
           step: step.title,
-          choices: picks.map(p => ({ name: p.name, price: Number(p.price || 0), include_free: p.include_free !== false })),
+          choices: formattedChoices,
           extra_surcharge: stepCost
         });
         if (step.id === 'legacy_sauce') {
-          legacySauce = picks[0].name;
+          legacySauce = formattedChoices[0].name;
         } else if (step.id === 'legacy_extras') {
-          picks.forEach(p => legacyExtras.push({ name: p.name, price: Number(p.price || 0) }));
+          formattedChoices.forEach(p => legacyExtras.push({ name: p.name, price: Number(p.price || 0) }));
         }
       }
     });
@@ -183,7 +219,7 @@ export function renderMenuView(container, store, categories, items, supabase, de
       id: Math.random().toString(36).substring(2, 9),
       item_id: customizerItem.id,
       name: customizerItem.name,
-      selected_size: selectedSize ? selectedSize.name : null,
+      selected_size: formatSelectedSizeLabel(selectedSize, selectedSizeUpgrade, customizerItem.sizes?.length === 1),
       selected_secondary: selectedSecondary ? selectedSecondary.name : null,
       selected_secondary_title: customizerItem.secondary_variation?.title || null,
       selected_sauce: legacySauce,
@@ -219,6 +255,10 @@ export function renderMenuView(container, store, categories, items, supabase, de
 
     const currentPrice = calculateModalPrice();
     const hasSizes = customizerItem.sizes && customizerItem.sizes.length > 0;
+    const showSizeGrid = hasSizes && customizerItem.sizes.length > 1;
+    const activeSizeUpgrades = cleanUpgradesList(selectedSize?.upgrades);
+    const sizeSummaryLabel = formatSelectedSizeLabel(selectedSize, selectedSizeUpgrade, customizerItem.sizes?.length === 1);
+    const sizeSummaryPicks = sizeSummaryLabel ? [{ name: sizeSummaryLabel }] : [];
     const sizeGridCols = hasSizes
       ? (customizerItem.sizes.length === 1 ? 'grid-cols-1' : customizerItem.sizes.length === 2 ? 'grid-cols-2' : 'grid-cols-2 sm:grid-cols-3')
       : 'grid-cols-1';
@@ -252,16 +292,38 @@ export function renderMenuView(container, store, categories, items, supabase, de
         <!-- Options Body -->
         <div data-options-body class="p-5 overflow-y-auto space-y-3 flex-1 text-sm">
           <!-- Size / Variation Selector -->
-          ${hasSizes ? `
-              ${variantTile('size',currentLang==='en'?'Size':'Format',selectedSize?[selectedSize]:[], '',0,null,escapeHtml)}
-              <div class="grid ${sizeGridCols} gap-2.5">
-                ${catalogEntriesByName(customizerItem.sizes).map(([idx, s]) => `
-                  <button type="button" data-size-idx="${idx}" class="size-btn p-3 rounded-xl border text-left transition-all ${selectedSize?.name === s.name ? 'border-orange-500 bg-orange-50/60 ring-2 ring-orange-500/20' : 'border-slate-200 hover:border-slate-300'}">
-                    <div class="font-bold text-slate-900">${escapeHtml(s.name)}</div>
-                    <div class="text-xs text-slate-600 font-semibold mt-1">${Number(s.price).toFixed(2)} €</div>
+          ${showSizeGrid || activeSizeUpgrades.length > 0 ? `
+              ${variantTile('size', showSizeGrid ? (currentLang==='en'?'Size':'Format') : 'Upgrade', sizeSummaryPicks, 'Standard', Number(selectedSizeUpgrade?.price || 0), null, escapeHtml)}
+              ${showSizeGrid ? `
+                <div class="grid ${sizeGridCols} gap-2.5">
+                  ${catalogEntriesByName(customizerItem.sizes).map(([idx, s]) => {
+                    const sUps = cleanUpgradesList(s.upgrades);
+                    return `
+                    <button type="button" data-size-idx="${idx}" class="size-btn p-3 rounded-xl border text-left transition-all ${selectedSize?.name === s.name ? 'border-orange-500 bg-orange-50/60 ring-2 ring-orange-500/20' : 'border-slate-200 hover:border-slate-300'}">
+                      <div class="font-bold text-slate-900">${escapeHtml(s.name)}</div>
+                      <div class="flex items-center justify-between gap-1 mt-1">
+                        <span class="text-xs text-slate-600 font-semibold">${Number(s.price).toFixed(2)} €</span>
+                        ${sUps.length ? `<span class="text-[9px] font-bold bg-amber-100 text-amber-800 px-1.5 py-0.5 rounded">${sUps.length} upgrade${sUps.length>1?'s':''}</span>` : ''}
+                      </div>
+                    </button>
+                  `;
+                  }).join('')}
+                </div>
+              ` : ''}
+              ${activeSizeUpgrades.length > 0 ? `
+                <div class="${showSizeGrid ? 'mt-2.5 pt-2.5 border-t border-slate-100' : ''} flex flex-wrap items-center gap-1.5">
+                  <span class="text-[11px] font-extrabold text-amber-800 mr-1">↳ Upgrade :</span>
+                  <button type="button" data-size-up-idx="" class="size-up-btn px-2.5 py-1.5 rounded-lg border text-xs font-bold transition-all ${!selectedSizeUpgrade ? 'bg-slate-900 text-white border-slate-900' : 'bg-white text-slate-700 border-slate-200 hover:border-slate-400'}">
+                    ${currentLang === 'en' ? 'Base (incl.)' : 'Normal (incl.)'}
                   </button>
-                `).join('')}
-              </div>
+                  ${activeSizeUpgrades.map((u, uIdx) => {
+                    const active = selectedSizeUpgrade?.name === u.name;
+                    return `<button type="button" data-size-up-idx="${uIdx}" class="size-up-btn px-2.5 py-1.5 rounded-lg border text-xs font-bold transition-all ${active ? 'bg-amber-500 text-white border-amber-500 shadow-sm' : 'bg-amber-50 text-amber-900 border-amber-200 hover:border-amber-400'}">
+                      ${escapeHtml(u.name)} <span class="${active ? 'text-amber-100' : 'text-amber-700'}">+${u.price.toFixed(2)} €</span>
+                    </button>`;
+                  }).join('')}
+                </div>
+              ` : ''}
               </div></details>
           ` : ''}
 
@@ -285,14 +347,22 @@ export function renderMenuView(container, store, categories, items, supabase, de
           <!-- Dynamic Steps (Sauce, Fries, Supplements, Custom...) -->
           ${customizerSteps.map((step,stepIdx) => {
             const currentPicks = selectedStepChoices[stepIdx] || [];
+            const displayPicks = currentPicks.map(p => ({ ...p, name: formatPickLabel(p) }));
             const isSingle = step.type === 'single';
             const freeCount = Math.max(0, Number(step.free_count || 0));
             const freePicksCount = currentPicks.filter(p => p.include_free !== false).length;
             const freeRemaining = Math.max(0, freeCount - freePicksCount);
             const stepCost = calculateStepCost(step, currentPicks);
             const freePicks = currentPicks.filter(pick => pick.include_free !== false).slice(0, freeCount);
+            const selectedWithUpgrades = currentPicks
+              .map(p => {
+                const oIdx = (step.options || []).findIndex(o => o.name === p.name);
+                const ups = cleanUpgradesList(step.options?.[oIdx]?.upgrades);
+                return ups.length ? { pick: p, oIdx, ups } : null;
+              })
+              .filter(Boolean);
             return `
-                ${variantTile(stepIdx, step.title, currentPicks,
+                ${variantTile(stepIdx, step.title, displayPicks,
                     [step.required ? (currentLang==='en'?'Required':'Obligatoire') : (currentLang==='en'?'Optional':'Facultatif'),
                      freeCount ? freeCount + (currentLang==='en'?' free':' inclus') : step.options.length + (currentLang==='en'?' choices':' choix')].join(' · '),
                     stepCost,step.image_url || step.options.find(o=>o.image_url)?.image_url,escapeHtml)}
@@ -328,6 +398,7 @@ export function renderMenuView(container, store, categories, items, supabase, de
                   <div class="space-y-2">
                     ${catalogEntriesByName(step.options || []).map(([optIdx, opt]) => {
                       const isChecked = currentPicks.some(p => p.name === opt.name);
+                      const optUps = cleanUpgradesList(opt.upgrades);
                       const optPrice = Number(opt.price || 0);
                       const isFreeEligible = opt.include_free !== false && freeCount > 0;
                       const coveredByFree = freePicks.some(pick => pick.name === opt.name);
@@ -339,7 +410,7 @@ export function renderMenuView(container, store, categories, items, supabase, de
                         <label class="flex items-center justify-between p-3 rounded-xl border ${isChecked ? 'border-orange-500 bg-orange-50/40' : 'border-slate-200 hover:border-slate-300'} cursor-pointer">
                           <div class="flex items-center space-x-3">
                             <input type="checkbox" data-step-idx="${stepIdx}" data-opt-idx="${optIdx}" class="step-multi-cb w-4 h-4 text-orange-600 rounded border-slate-300 focus:ring-orange-500" ${isChecked ? 'checked' : ''}>
-                            ${opt.image_url ? `<img alt="" class="w-8 h-8 object-cover rounded-lg shrink-0" src="${escapeHtml(opt.image_url)}">` : ''}<span class="font-medium text-slate-800">${escapeHtml(opt.name)}</span>
+                            ${opt.image_url ? `<img alt="" class="w-8 h-8 object-cover rounded-lg shrink-0" src="${escapeHtml(opt.image_url)}">` : ''}<span><span class="font-medium text-slate-800 block">${escapeHtml(opt.name)}</span>${optUps.length ? `<span class="text-[10px] font-bold text-amber-700 block">↳ +${escapeHtml(optUps.map(u=>u.name).join('/'))}</span>` : ''}</span>
                           </div>
                           <span class="font-semibold ${showAsFree ? 'text-emerald-600' : optPrice > 0 ? 'text-orange-600' : 'text-slate-400'}">${badgeText}</span>
                         </label>
@@ -347,6 +418,20 @@ export function renderMenuView(container, store, categories, items, supabase, de
                     }).join('')}
                   </div>
                 `}
+                ${selectedWithUpgrades.map(({ pick, oIdx, ups }) => `
+                  <div class="mt-2 pt-2 border-t border-amber-200/70 flex flex-wrap items-center gap-1.5 bg-amber-50/50 rounded-xl p-2">
+                    <span class="text-[11px] font-extrabold text-amber-900 mr-1">↳ ${escapeHtml(pick.name)} :</span>
+                    <button type="button" data-opt-up="${stepIdx}:${oIdx}:" class="opt-up-btn px-2 py-1 rounded-lg border text-[11px] font-bold transition-all ${!pick.upgrade ? 'bg-slate-900 text-white border-slate-900' : 'bg-white text-slate-700 border-slate-200 hover:border-slate-400'}">
+                      Normal
+                    </button>
+                    ${ups.map((u, uIdx) => {
+                      const active = pick.upgrade?.name === u.name;
+                      return `<button type="button" data-opt-up="${stepIdx}:${oIdx}:${uIdx}" class="opt-up-btn px-2 py-1 rounded-lg border text-[11px] font-bold transition-all ${active ? 'bg-amber-500 text-white border-amber-500 shadow-sm' : 'bg-white text-amber-900 border-amber-200 hover:border-amber-400'}">
+                        ${escapeHtml(u.name)} <span class="${active ? 'text-amber-100' : 'text-amber-700'}">+${u.price.toFixed(2)} €</span>
+                      </button>`;
+                    }).join('')}
+                  </div>
+                `).join('')}
               </div></details>
             `;
           }).join('')}
@@ -388,6 +473,17 @@ export function renderMenuView(container, store, categories, items, supabase, de
       btn.addEventListener('click', () => {
         const idx = Number(btn.getAttribute('data-size-idx'));
         selectedSize = customizerItem.sizes[idx];
+        selectedSizeUpgrade = null;
+        renderCustomizerModal();
+      });
+    });
+
+    // Size upgrade selection
+    modal.querySelectorAll('.size-up-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const val = btn.getAttribute('data-size-up-idx');
+        const ups = cleanUpgradesList(selectedSize?.upgrades);
+        selectedSizeUpgrade = val === '' ? null : (ups[Number(val)] || null);
         renderCustomizerModal();
       });
     });
@@ -413,7 +509,7 @@ export function renderMenuView(container, store, categories, items, supabase, de
         if (already && !step.required) {
           selectedStepChoices[stepIdx] = [];
         } else {
-          selectedStepChoices[stepIdx] = [{ name: opt.name, price: Number(opt.price || 0), include_free: opt.include_free !== false }];
+          selectedStepChoices[stepIdx] = [{ name: opt.name, price: Number(opt.price || 0), include_free: opt.include_free !== false, upgrade: null }];
         }
         renderCustomizerModal();
       });
@@ -428,10 +524,23 @@ export function renderMenuView(container, store, categories, items, supabase, de
         if (!opt) return;
         const list = selectedStepChoices[stepIdx] || [];
         if (cb.checked) {
-          selectedStepChoices[stepIdx] = [...list.filter(p => p.name !== opt.name), { name: opt.name, price: Number(opt.price || 0), include_free: opt.include_free !== false }];
+          selectedStepChoices[stepIdx] = [...list.filter(p => p.name !== opt.name), { name: opt.name, price: Number(opt.price || 0), include_free: opt.include_free !== false, upgrade: null }];
         } else {
           selectedStepChoices[stepIdx] = list.filter(p => p.name !== opt.name);
         }
+        renderCustomizerModal();
+      });
+    });
+
+    // Option upgrade buttons
+    modal.querySelectorAll('.opt-up-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const [stepIdx, optIdx, upRaw] = btn.getAttribute('data-opt-up').split(':');
+        const opt = customizerSteps[Number(stepIdx)]?.options?.[Number(optIdx)];
+        const pick = (selectedStepChoices[Number(stepIdx)] || []).find(p => p.name === opt?.name);
+        if (!pick) return;
+        const ups = cleanUpgradesList(opt?.upgrades);
+        pick.upgrade = upRaw === '' ? null : (ups[Number(upRaw)] || null);
         renderCustomizerModal();
       });
     });
