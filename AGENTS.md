@@ -4,11 +4,15 @@ Read [permanent rules](NOTES.md) first, then [product scope](PROJECT.md) and the
 
 ## Follow a resident or merchant action
 
-Use the PC checkout for current source. `lib/app/router.dart` separates guest browsing, authentication, onboarding and admin routes. Follow a public listing into `lib/screens/` and `lib/services/post_service.dart`. Check `lib/features/chat`, `report_service.dart` and `user_block_service.dart` before changing contact or moderation behavior. Review Supabase policies and the relevant migration alongside any Flutter change.
+**Workspace split (2026-12-24):**
+- **`home-web:/home/deploy/projects/allonssy/`** is the full **server-only Git repo** (`git@github-push:kashif-malik12/Allonssy.git`, `main`) for all non-Flutter components: `restaurant_web/`, `professional_web/`, `supabase/`, `muse/`, `marketing/`, `docs/`, `play_store_assets/`, and `output/` / `backups_external/`.
+- **`F:\Dev Projects\Allonssy\`** uses **Git sparse-checkout (`--cone`)** and keeps **only the Flutter app** local (`lib/`, `android/`, `ios/`, `linux/`, `macos/`, `windows/`, `web/`, `assets/`, `test/`, `scripts/` for `build_web.sh`, plus root config and guides).
 
-`web/accueil.html`, `web/go.html` and `web/merchants/index.html` lead into the app. Professional sites use `professional_web/{site,client,themes}.js`. Restaurant sites use `restaurant_web/src/{main,storefront,menu_view,pos_view,supabase}.js`. Trace tenant selection and privileges before touching a menu, private session or POS. Exercise two different stores and a guest URL in a test environment.
+`lib/app/router.dart` separates guest browsing, authentication, onboarding and admin routes. Follow a public listing into `lib/screens/` and `lib/services/post_service.dart`. Check `lib/features/chat`, `report_service.dart` and `user_block_service.dart` before changing contact or moderation behavior. Review Supabase policies and the relevant migration on `home-web` alongside any Flutter change.
 
-The older `home-web:/home/deploy/projects/allonssy` snapshot is separate from `/var/www/local_social_web`. Do not equate its manifest with the published build. `web/plan.html` is a marketing plan. Cross-check scheduled actions against active jobs before making operational claims.
+`web/accueil.html`, `web/go.html` and `web/merchants/index.html` lead into the app. Professional sites use `home-web:/home/deploy/projects/allonssy/professional_web/{site,client,themes}.js` (published to `/var/www/local_social_web/professional_web`). Restaurant sites use `home-web:/home/deploy/projects/allonssy/restaurant_web/src/{main,storefront,menu_view,pos_view,supabase}.js` (published to `/var/www/local_social_web/restaurant_web`). Trace tenant selection and privileges before touching a menu, private session or POS. Exercise two different stores and a guest URL in a test environment.
+
+`home-web:/home/deploy/projects/allonssy` is separate from `/var/www/local_social_web` (the live web root). Always deploy only the specific changed files into `/var/www/local_social_web/restaurant_web` or run `scripts/build_web.sh --deploy` for Flutter Web. `web/plan.html` is a marketing plan. Cross-check scheduled actions against active jobs before making operational claims.
 
 ## Tech Stack & Live Infrastructure (`home-web` / `web-hosting-01`)
 - **Frontend (App + Main Web):** Flutter 3.x / Dart (`^3.10.3`), Riverpod (`^2.5.1`), GoRouter (`^14.2.0`, `StatefulShellRoute.indexedStack`), `supabase_flutter` (`^2.6.0`), `firebase_core` / `firebase_messaging`, `flutter_local_notifications`, `google_sign_in`, `video_player`, `youtube_player_iframe`, `ffmpeg_kit_flutter_new`, `flutter_image_compress`, `emoji_picker_flutter`.
