@@ -2,7 +2,7 @@
 
 [Product](PROJECT.md) · [Engineering](AGENTS.md) · [Change log](DECISIONS.md)
 
-The owner maintains this file manually. Agents may read it and propose changes in chat. Do not edit it without an explicit request.
+> **LOCKED — OWNER-ONLY FILE:** Do NOT edit, modify, overwrite, delete, or reformat this file unless the owner explicitly instructs you to change it with specific instructions, or the owner edits it manually. Agents may read this file and propose changes in chat only.
 
 - Preserve guest discovery and free marketplace access. Describe paid Pro features as proposals until approved and implemented.
 - Keep generated content, unclaimed merchant listings and real resident activity separate in growth reports. Never reuse a tenant's admin session for another storefront.
@@ -18,7 +18,19 @@ The owner maintains this file manually. Agents may read it and propose changes i
 - Use `DECISIONS.md` for dated changes, their rationale and verification. Keep task conversations in History.
 
 ## Secrets Zero-Leakage Policy (CRITICAL)
-- Never commit or hardcode API keys, tokens, passwords, or `.env*` files.
+- Never expose, publish, hardcode, paste, log, or commit any API key, token, password, private key, certificate, keystore, service account JSON, or `.env*` file anywhere public (Git repos, public web roots, docs, issues, screenshots, prompts, or chat). Keep all secrets and keys strictly private in local/VM-only environment files or vaults.
 - Untracked/gitignored secret & local-only paths: `lib/core/config/env.dart`, `.env`, `.env.*`, `.env.local`, `supabase/.env.local`, `scripts/.env.local`, `android/app/google-services.json`, `ios/Runner/GoogleService-Info.plist`, `web/firebase-messaging-sw.js`, `android/key.properties`, `android/*.jks`, `android/*.keystore`, `backups_external/`, `*.dump`, `marketing/.campaign/`.
+- **Leak incident rule:** If a secret or key is ever exposed (in Git, logs, screenshots, or chat), treat it as compromised — stop, notify the owner, revoke/rotate it immediately, and purge it.
 - Always verify `git diff --staged` before committing or pushing.
 - Historical `.md` docs removed on `2026-12-21` (commit `48af56e`) remain recoverable in Git history; `backups_external/fiscal_archives/DOSSIER_TECHNIQUE_CONFORMITE_POS.md`, `restaurant_web/.../dossier_technique.md`, and symlinked `.claude/` worktree files were intentionally preserved.
+
+## Hosting Lock (VM-Only)
+- **This project is hosted on the VM (`web-hosting-01` / `home-web`) and stays on the VM.** Do NOT migrate, move, or redeploy the web, POS, Supabase, backend, or services to another host or cloud platform unless the owner gives explicit, specific instructions. (The Flutter mobile app checkout is local at `F:\Dev Projects\Allonssy\app\`.)
+
+## Operational Guardrails
+- **No destructive actions without approval:** Do NOT run `rm -rf`, `git reset --hard`, `git clean`, `docker system prune`, drop databases, overwrite `.env`, or wipe `/var/www/local_social_web/*` without explicit owner confirmation.
+- **Backup before risky changes:** Take and verify a backup before database migrations, schema edits, bulk updates/deletes, or container/service rebuilds.
+- **Network & port lock:** Keep internal apps, Supabase, APIs, and databases bound to `127.0.0.1` or Tailscale only (behind `cloudflared` + `host-caddy`). Never bind to `0.0.0.0` or open public firewall ports without explicit owner approval.
+- **Separate approvals:** Editing code does **not** authorize committing, pushing to `main`, deploying, sending emails, posting publicly, or changing billing. Obtain explicit approval for each action and scope.
+- **Public vs. private data:** Never put real customer, merchant, resident, tenant, PII, or personal financial data in demos, test fixtures, screenshots, or public marketing.
+- **Doc sprawl lock:** Keep only the 4 canonical root docs (`AGENTS.md`, `NOTES.md`, `PROJECT.md`, `DECISIONS.md`) on `home-web` (never duplicated in Windows `Allonssy\web\`). Do NOT create extra `.md` files or overwrite a newer copy with an older one.
