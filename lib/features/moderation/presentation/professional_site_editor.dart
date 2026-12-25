@@ -31,6 +31,8 @@ class _ProfessionalSiteEditorState extends State<ProfessionalSiteEditor> {
   final photos = <Uint8List>[];
   final hours = List.filled(7, '');
   Uint8List? logo;
+  int templateId = 1;
+  bool announcementActive = false;
   SiteData? original;
   bool loading = true, dirty = false, busy = false;
   String? error;
@@ -49,6 +51,7 @@ class _ProfessionalSiteEditorState extends State<ProfessionalSiteEditor> {
       final values = data['content'] as SiteData;
       for (final key in [
         if (widget.demo) 'name',
+        if (!widget.demo) ...['tagline', 'announcement'],
         'description',
         'phone',
         'email',
@@ -58,6 +61,8 @@ class _ProfessionalSiteEditorState extends State<ProfessionalSiteEditor> {
       ]) {
         fields[key] = (values[key] ?? '').toString();
       }
+      templateId = int.tryParse('${data['template_id'] ?? values['template_id'] ?? 1}') ?? 1;
+      announcementActive = values['announcement_active'] == true;
       for (final s in values['services'] ?? []) {
         services.add({'name': s['name'] ?? '', 'text': s['text'] ?? ''});
       }
@@ -161,6 +166,13 @@ class _ProfessionalSiteEditorState extends State<ProfessionalSiteEditor> {
 
     for (final e in fields.entries) {
       add(e.key, e.value.trim(), '');
+    }
+    if (!widget.demo) {
+      final beforeTpl = int.tryParse('${original!['template_id'] ?? before['template_id'] ?? 1}') ?? 1;
+      if (templateId != beforeTpl) {
+        updates.add(MapEntry('template_id', templateId));
+      }
+      add('announcement_active', announcementActive, false);
     }
     add('hours', hours.map((h) => h.trim()).toList(), List.filled(7, ''));
     add('logo', logo == null ? null : base64Encode(logo!), null);
@@ -362,6 +374,47 @@ class _ProfessionalSiteEditorState extends State<ProfessionalSiteEditor> {
                     'name',
                     t('Demo business name', 'Nom de l’entreprise fictive'),
                   ),
+                if (!widget.demo) ...[
+                  group(t('Design & Theme', 'Design & Thème'), [
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        for (final d in const [
+                          (1, 'Editorial Classic'),
+                          (2, 'Modern Slate'),
+                          (3, 'Botanical Light'),
+                          (4, 'Bold Studio'),
+                        ])
+                          ChoiceChip(
+                            label: Text(d.$2),
+                            selected: templateId == d.$1,
+                            onSelected: (_) => change(() => templateId = d.$1),
+                          ),
+                      ],
+                    ),
+                  ]),
+                  group(t('Marketing & Banner', 'Marketing & Bandeau'), [
+                    field(
+                      t('Hero tagline', 'Accroche (sous-titre)'),
+                      fields['tagline'] ?? '',
+                      (v) => fields['tagline'] = v,
+                      max: 220,
+                    ),
+                    SwitchListTile.adaptive(
+                      contentPadding: EdgeInsets.zero,
+                      title: Text(t('Show announcement banner', 'Afficher le bandeau d’annonce')),
+                      value: announcementActive,
+                      onChanged: (v) => change(() => announcementActive = v),
+                    ),
+                    field(
+                      t('Announcement text', 'Texte du bandeau'),
+                      fields['announcement'] ?? '',
+                      (v) => fields['announcement'] = v,
+                      max: 220,
+                    ),
+                  ]),
+                ],
                 group(t('Logo & work photos', 'Logo et réalisations'), [
                   if (logo != null)
                     Align(

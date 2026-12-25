@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../moderation/presentation/restaurant_console.dart';
 import '../../moderation/presentation/professional_console.dart';
+import 'my_websites_screen.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../core/localization/app_localizations.dart';
@@ -146,6 +147,18 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
           child: ListView(
             padding: const EdgeInsets.all(16),
             children: [
+              if (_ownsProfessional || _ownsRestaurant)
+                Card(child: ListTile(
+                  leading: const Icon(Icons.web_outlined),
+                  title: Text(l10n.isFrench ? 'Mes sites & marketing' : 'My websites & marketing'),
+                  subtitle: Text(l10n.isFrench
+                      ? 'Design, infos du site, marketing et caisse POS'
+                      : 'Design, website info, marketing portal, and POS'),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(
+                    builder: (_) => const MyWebsitesScreen(),
+                  )),
+                )),
               if (_ownsProfessional)
                 Card(child: ListTile(
                   leading: const Icon(Icons.business_outlined),
