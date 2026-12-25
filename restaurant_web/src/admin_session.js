@@ -6,7 +6,7 @@ export function adminClient(createClient, endpoint, anonKey) {
   if (query.get('admin') !== '1') return null;
   const slug = query.get('store');
   if (!/^[a-z0-9][a-z0-9-]{1,38}[a-z0-9]$/.test(slug || '')) throw new Error('Invalid restaurant');
-  const channel = /\/pos\/?$/.test(location.pathname) ? 'pos' : 'web';
+  const channel = /\/(pos|admin)\/?$/.test(location.pathname) ? 'pos' : 'web';
   const key = 'flutter.sb-' + new URL(endpoint).hostname.split('.')[0] + '-auth-token';
   function currentToken() {
     try {

@@ -1,11 +1,13 @@
-import { renderRegister,renderWebsite,hasLayout } from './templates.js?v=guest9';
+import { renderRegister,renderWebsite,hasLayout } from './templates.js?v=admin1';
 
 
 async function initApp() {
   const appContainer = document.getElementById('app');
 
   const { pathname, search, hash, hostname } = window.location;
-  const isPos = /\/pos\/?$/.test(pathname);
+  const isAdminPortal = /\/admin\/?$/.test(pathname);
+  const requestedTab = new URLSearchParams(search).get('tab');
+  const isPos = /\/pos\/?$/.test(pathname) || isAdminPortal;
   const guest=hostname==='web-preview.allonssy.com'&&(new URLSearchParams(search).has('customer')||hash.startsWith('#guest='));
   if(guest&&isPos){appContainer.textContent='Lien invalide · Invalid link';return;}
   if (!guest && hash === '#pos' && !isPos) {
@@ -165,7 +167,7 @@ async function initApp() {
       document.head.appendChild(manifest);
     } else {
 
-      if (store.description) document.querySelector('meta[name="description"]').content = store.description;
+      if (store.seo_description || store.description) document.querySelector('meta[name="description"]').content = store.seo_description || store.description;
     }
 
     // 3. Router (Menu vs POS)
@@ -195,7 +197,11 @@ async function initApp() {
 
     const { cats, items } = await loadCatalog(isPos);
     if (isPos) {
-      await renderRegister(appContainer, store, cats, items, supabase);
+      const initialTab = isAdminPortal
+        ? (requestedTab === 'marketing' ? 'marketing' : requestedTab === 'pos' ? 'counter_pos' : 'website_admin')
+        : (requestedTab === 'marketing' ? 'marketing' : requestedTab === 'website' || requestedTab === 'design' ? 'website_admin' : null);
+      const initialSection = requestedTab === 'design' ? 'design' : 'basics';
+      await renderRegister(appContainer, store, cats, items, supabase, false, { initialTab, initialSection });
     } else {
       await renderWebsite(appContainer,store,cats,items,supabase);
       if(webTest!==posTest||!store.pos_enabled){

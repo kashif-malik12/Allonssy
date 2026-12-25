@@ -3,8 +3,10 @@ import { byCatalogName, catalogEntriesByName } from './catalog_sort.js';
 
 import { playOrderAlert, playSuccessChime } from './sound.js';
 import { t, getLang, setLang, renderLangSwitch } from './i18n.js';
+import { createSiteAdmin } from './site_admin.js?v=admin1';
+import { createMarketingPortal } from './marketing_portal.js?v=admin1';
 
-export function renderPosView(container, store, categories, items, supabase, demo=false) {
+export function renderPosView(container, store, categories, items, supabase, demo=false, options={}) {
   let currentLang = getLang();
   if (demo) container.addEventListener('click', event => {
 
@@ -17,7 +19,48 @@ export function renderPosView(container, store, categories, items, supabase, dem
   storefrontUrl.search = window.location.search;
   let isUnlocked = false;
   sessionStorage.removeItem(`allonssy_pos_auth_${store.id}`);
-  let activeTab = demo?'live_orders':'counter_pos'; // 'counter_pos', 'live_orders', 'menu_manager', 'analytics'
+  let activeTab = options?.initialTab || (demo ? 'live_orders' : 'counter_pos'); // 'counter_pos', 'live_orders', 'menu_manager', 'analytics', 'variants', 'website_admin', 'marketing'
+  let siteAdmin = null;
+  let marketingPortal = null;
+  function getSiteAdmin() {
+    if (!siteAdmin) {
+      siteAdmin = createSiteAdmin({
+        store,
+        supabase,
+        getLang: () => currentLang,
+        escapeHtml,
+        uploadImageFile,
+        demo,
+        initialSection: options?.initialSection || 'basics',
+        onStoreUpdated: () => {
+          marketingPortal?.syncFromStore();
+          document.title = `${store.name} | Espace restaurant`;
+        },
+        onOpenMarketing: () => { activeTab = 'marketing'; renderPosScreen(); },
+        onOpenPos: () => { activeTab = 'counter_pos'; renderPosScreen(); },
+      });
+    }
+    return siteAdmin;
+  }
+  function getMarketingPortal() {
+    if (!marketingPortal) {
+      marketingPortal = createMarketingPortal({
+        store,
+        supabase,
+        getLang: () => currentLang,
+        escapeHtml,
+        demo,
+        onDiscountsChanged: () => fetchDiscounts(),
+        onStoreUpdated: () => { siteAdmin?.syncFromStore(); },
+        onOpenSiteAdmin: (sec) => {
+          getSiteAdmin().setSection(sec || 'design');
+          activeTab = 'website_admin';
+          renderPosScreen();
+        },
+      });
+    }
+    return marketingPortal;
+  }
   let orders = [];
   let staffList = [];
   let currentStaff = demo ? null : JSON.parse(sessionStorage.getItem(`allonssy_current_staff_${store.id}`) || 'null');
@@ -777,6 +820,12 @@ export function renderPosView(container, store, categories, items, supabase, dem
             <button id="tab-variants" class="px-2 xl:px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center space-x-1.5 ${activeTab === 'variants' ? 'bg-orange-600 text-white shadow' : 'text-slate-300 hover:text-white'}">
                 <span>${say('Variantes','Variants')}</span>
               </button>
+            <button id="tab-website-admin" class="px-2 xl:px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center space-x-1.5 ${activeTab === 'website_admin' ? 'bg-teal-600 text-white shadow' : 'text-slate-300 hover:text-white'}">
+                <span>${say('Site Web','Website')}</span>
+              </button>
+            <button id="tab-marketing" class="px-2 xl:px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center space-x-1.5 ${activeTab === 'marketing' ? 'bg-teal-600 text-white shadow' : 'text-slate-300 hover:text-white'}">
+                <span>${say('Marketing','Marketing')}</span>
+              </button>
             </div>
 
             <!-- Right: Staff Profile, Language & Actions -->
@@ -808,7 +857,7 @@ export function renderPosView(container, store, categories, items, supabase, dem
           </div>
 
           <!-- Mobile Tab Bar (Visible on mobile screens) -->
-          <div class="grid grid-cols-5 gap-1 mt-2 pt-2 border-t border-slate-800/80 lg:hidden">
+          <div class="grid grid-cols-7 gap-1 mt-2 pt-2 border-t border-slate-800/80 lg:hidden">
             <button id="mobile-tab-counter-pos" class="py-1.5 px-1 rounded-xl text-center font-bold text-[11px] flex flex-col items-center justify-center transition-all ${activeTab === 'counter_pos' ? 'bg-orange-600 text-white shadow' : 'text-slate-400 hover:text-slate-200'}">
               <span class="text-sm">🧾</span>
               <span class="mt-0.5 leading-none">${t('tab_counter_short', currentLang)}</span>
@@ -832,9 +881,17 @@ export function renderPosView(container, store, categories, items, supabase, dem
               <span class="text-sm">🍽️</span>
               <span class="mt-0.5 leading-none">${t('tab_menu_short', currentLang)}</span>
             </button>
-            <button id="mobile-tab-variants" class="py-1.5 px-1 rounded-xl text-center font-bold text-[11px] flex flex-col items-center justify-center transition-all ${activeTab === 'variants' ? 'bg-orange-600 text-white shadow' : 'text-slate-400 hover:text-slate-200'}">
+            <button id="mobile-tab-variants" class="py-1.5 px-1 rounded-xl text-center font-bold text-[10px] flex flex-col items-center justify-center transition-all ${activeTab === 'variants' ? 'bg-orange-600 text-white shadow' : 'text-slate-400 hover:text-slate-200'}">
               <span class="text-sm">◈</span>
-              <span class="mt-0.5 leading-none">${say('Variantes','Variants')}</span>
+              <span class="mt-0.5 leading-none truncate max-w-full">${say('Variantes','Variants')}</span>
+            </button>
+            <button id="mobile-tab-website-admin" class="py-1.5 px-1 rounded-xl text-center font-bold text-[10px] flex flex-col items-center justify-center transition-all ${activeTab === 'website_admin' ? 'bg-teal-600 text-white shadow' : 'text-slate-400 hover:text-slate-200'}">
+              <span class="text-sm">🌐</span>
+              <span class="mt-0.5 leading-none truncate max-w-full">${say('Site','Site')}</span>
+            </button>
+            <button id="mobile-tab-marketing" class="py-1.5 px-1 rounded-xl text-center font-bold text-[10px] flex flex-col items-center justify-center transition-all ${activeTab === 'marketing' ? 'bg-teal-600 text-white shadow' : 'text-slate-400 hover:text-slate-200'}">
+              <span class="text-sm">📣</span>
+              <span class="mt-0.5 leading-none truncate max-w-full">${say('Mktg','Mktg')}</span>
             </button>
           </div>
         </header>
@@ -847,13 +904,19 @@ export function renderPosView(container, store, categories, items, supabase, dem
             ? renderCounterPosWorkspace() 
             : activeTab === 'analytics'
             ? renderAnalyticsWorkspace()
-            : activeTab === 'variants' ? variantWorkspace() : renderMenuManagerWorkspace()}
+            : activeTab === 'variants'
+            ? variantWorkspace()
+            : activeTab === 'website_admin'
+            ? getSiteAdmin().renderHtml()
+            : activeTab === 'marketing'
+            ? getMarketingPortal().renderHtml()
+            : renderMenuManagerWorkspace()}
         </div>
       </div>
     `;
 
     if(supabase.codePreview){
-      container.querySelectorAll('#switch-staff-btn,[id$="tab-menu-manager"],[id$="tab-variants"],[id$="tab-analytics"]').forEach(el=>el.remove());
+      container.querySelectorAll('#switch-staff-btn,[id$="tab-menu-manager"],[id$="tab-variants"],[id$="tab-analytics"],[id$="tab-website-admin"],[id$="tab-marketing"]').forEach(el=>el.remove());
     }
     // Bind Desktop & Mobile Tabs
     const switchTab = (tab) => {
@@ -874,6 +937,8 @@ export function renderPosView(container, store, categories, items, supabase, dem
     container.querySelector('#mobile-tab-menu-manager')?.addEventListener('click', () => switchTab('menu_manager'));
 
     container.querySelectorAll('#tab-variants,#mobile-tab-variants').forEach(b=>b.onclick=()=>switchTab('variants'));
+    container.querySelectorAll('#tab-website-admin,#mobile-tab-website-admin').forEach(b=>b.onclick=()=>switchTab('website_admin'));
+    container.querySelectorAll('#tab-marketing,#mobile-tab-marketing').forEach(b=>b.onclick=()=>switchTab('marketing'));
     if(activeTab==='variants'){
       container.querySelectorAll('[data-variant-group]').forEach(tile => {
         tile.ontoggle = () => {
@@ -910,6 +975,10 @@ export function renderPosView(container, store, categories, items, supabase, dem
         }
       }
       bindMenuManagerEvents();
+    } else if (activeTab === 'website_admin') {
+      getSiteAdmin().bind(container, () => renderPosScreen());
+    } else if (activeTab === 'marketing') {
+      getMarketingPortal().bind(container, () => renderPosScreen());
     }
   }
 

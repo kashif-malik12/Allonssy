@@ -40,7 +40,10 @@ function portfolio(photos=[],name){
 }
 function show(data){
  const a=Object.hasOwn(themes,data.category)?themes[data.category]:['Professionnel','Professional','#185e53','#dcece3','','Appeler','Call',themes.b2b_industry[7]];
- document.documentElement.style.setProperty('--accent',a[2]);
+ const designMap={1:'editorial',2:'modern',3:'botanical',4:'studio'};
+ document.documentElement.dataset.design=designMap[Number(data.template_id)]||'editorial';
+ const customAccent=/^#[0-9a-fA-F]{6}$/.test(String(data.accent_color||'').trim())?String(data.accent_color).trim():'';
+ document.documentElement.style.setProperty('--accent',customAccent||a[2]);
  document.documentElement.style.setProperty('--tint',a[3]);
  const label=specialties[data.specialty]?.split?.('|')[+en]||a[+en];
  const name=data.name||label;
@@ -52,11 +55,16 @@ function show(data){
  const bar=customerDemo?'':demo?'<div class="bar"><strong>'+t('Démo · Modèle','Demo · Standard')+' #1</strong><select id="theme" aria-label="'+t('Métier','Profession')+'">'+choices+'</select></div>':data.state==='test'?'<div class="bar">'+t('Test privé','Private test')+'<button id="exit">'+t('Quitter','Sign out')+'</button></div>':'';
  const directions=address?'<a target="_blank" rel="noopener noreferrer" href="https://www.google.com/maps/search/?api=1&query='+encodeURIComponent(address)+'">'+t('Itinéraire','Directions')+' ↗</a>':'';
  const cta=phone?(demo?'<button class="cta" id="example">'+a[en?6:5]+' ↗</button>':'<a class="cta" href="tel:'+phone+'">'+a[en?6:5]+' ↗</a>'):'';
- root.innerHTML=bar+`<nav><div class="brand">${data.logo?picture(data.logo,name,'logo'):'<b>'+escape(name.charAt(0))+'</b>'}<p>${escape(name)}</p></div>${lang}</nav>
+ const ann=data.announcement_active&&String(data.announcement||'').trim()?'<div class="announce" role="status">'+escape(data.announcement)+'</div>':'';
+ const soc=data.social_links&&typeof data.social_links==='object'?data.social_links:{};
+ const socLinks=[['Instagram',soc.instagram],['Facebook',soc.facebook],['TikTok',soc.tiktok],['WhatsApp',soc.whatsapp?(String(soc.whatsapp).startsWith('http')?soc.whatsapp:'https://wa.me/'+String(soc.whatsapp).replace(/[^\d]/g,'')):''],['Google Maps',soc.google_maps],['Web',soc.website]].filter(([,u])=>u&&/^https?:\/\//.test(u));
+ const socHtml=socLinks.length?'<div class="socials">'+socLinks.map(([l,u])=>'<a target="_blank" rel="noopener noreferrer" href="'+escape(u)+'">'+l+' ↗</a>').join('')+'</div>':'';
+ const tagline=String(data.tagline||'').trim();
+ root.innerHTML=ann+bar+`<nav><div class="brand">${data.logo?picture(data.logo,name,'logo'):'<b>'+escape(name.charAt(0))+'</b>'}<p>${escape(name)}</p></div>${lang}</nav>
  <div class="hero"><div>
  <div class="eyebrow">${escape([label,data.city].filter(Boolean).join(' · '))}</div>
  <h1>${escape(name)}</h1>
- <p class="lead">${escape(data.description)}</p>
+ ${tagline?`<p class="lead" style="font-weight:700;margin-bottom:10px">${escape(tagline)}</p>`:''}<p class="lead">${escape(data.description)}</p>
  <div class="actions">${cta}${services.length?'<a href="#services">'+t('Nos services','Our services')+' ↓</a>':directions}</div></div>
  <aside><svg viewBox="0 0 120 120" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="${a[7]}"/></svg>
  <h3>${escape(label)}</h3><p>${escape(address)}</p>
@@ -65,7 +73,7 @@ function show(data){
  ${directions}${opening(data.hours)}</aside></div>
  ${services.length?`<section id="services"><h2>${t('Nos services','Our services')}</h2><div class="grid">${services.map((s,i)=>`<article><div class="eyebrow">${String(i+1).padStart(2,'0')}</div><h3>${escape(s.name)}</h3><p>${escape(s.text)}</p></article>`).join('')}</div></section>`:''}
  ${portfolio(data.photos,name)}
- <footer><p>© ${escape(name)}</p><span>Allonssy</span></footer>`;
+ <footer><p>© ${escape(name)}</p>${socHtml}<span>${demo?'Allonssy':'<a href="/admin" style="color:inherit;text-decoration:none;opacity:.6">Admin</a> · Allonssy'}</span></footer>`;
  if(data.photos?.length){
    const viewer=document.querySelector('#viewer');
    root.querySelectorAll('[data-photo]').forEach(button=>button.onclick=()=>{
@@ -139,7 +147,9 @@ async function startDemo(){
 }
 try{
  const {client}=await import('./client.js?v=1');api=client;
- if(demo)await startDemo();
+ const isAdmin=/\/admin\/?$/.test(url.pathname);
+ if(isAdmin&&!demo){const {mountProAdmin}=await import('./admin.js?v=1');await mountProAdmin({root,api,slug,en,t,escape});}
+ else if(demo)await startDemo();
  else await load(null,incoming||sessionStorage.getItem('pro-pass'));
 }catch{gate(t('Actualisez la page.','Refresh to try again.'));}
 

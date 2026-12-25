@@ -3,7 +3,7 @@ import { catalogEntriesByName } from './catalog_sort.js';
 
 import { t, getLang, setLang } from './i18n.js';
 
-import { bindStorefrontCategories, renderStorefront } from './storefront.js?v=menus8';
+import { bindStorefrontCategories, renderStorefront } from './storefront.js?v=designs1';
 
 export function renderMenuView(container, store, categories, items, supabase, demoCart=[]) {
   let currentLang = getLang();
