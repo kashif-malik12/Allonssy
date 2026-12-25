@@ -31,3 +31,17 @@ Compared the neighbourhood landing page, three-phase marketing plan, Flutter rou
   - Committed and pushed `ad512bb` to `origin/main`.
   - Converted `home-web:/home/deploy/projects/allonssy` into the full Git repo tracking `git@github-push:kashif-malik12/Allonssy.git` (`main`), preserving live `.env`, `.env.local`, `muse/.env`, `marketing/.campaign/`, `backups_external/`, and `marketing/run-campaign` (`+x`), and copied local `output/videos/` + `backups_external/fiscal_archives/` to `home-web`.
   - Switched `F:\Dev Projects\Allonssy` to Git sparse-checkout (`--cone`) keeping only the Flutter app (`lib`, `android`, `ios`, `linux`, `macos`, `windows`, `web`, `assets`, `test`, `scripts`) and root configs/guides; removed `restaurant_web`, `professional_web`, `marketing`, `muse`, `supabase`, `docs`, `play_store_assets`, `play_store_assets+`, `output`, `backups_external`, and `.github` from the PC.
+
+## 2026-12-25 | Owner Website Admin, 4 Designs, Marketing Portal & App Release 1.3.4+12
+
+- **Database (`20261225184500_owner_website_admin_marketing.sql`, applied live):**
+  - Expanded `restaurant_ops.website_templates` with 4 basic designs (`Standard #1` classic, `Noir & Or`, `Fresh Market`, `Street Flame`) and added owner-editable columns (`tagline`, `accent_color`, `opening_hours`, `social_links`, `announcement_bar`, `announcement_active`, `seo_description`) on `public.restaurant_stores`.
+  - Added tenant-isolated `public.restaurant_marketing_campaigns` table + RLS and SECURITY DEFINER RPCs (`restaurant_owner_website_templates`, `restaurant_owner_update_site`, `restaurant_owner_marketing_overview`, `restaurant_owner_save_campaign`, `restaurant_owner_delete_campaign`, `professional_owner_site_admin`, `my_websites`).
+  - Relaxed `restaurant_ops.pro_sites` template constraint to `1..4` and extended `professional_site_editor` to accept `template_id`, `accent_color`, `tagline`, `announcement`, `announcement_active`, `seo_description`, `social_links`, and `campaigns`.
+- **Web Portals (deployed to `/var/www/local_social_web/`, backup in `/home/deploy/backups/web_admin_20261225/`):**
+  - Restaurant: added `site_admin.js` and `marketing_portal.js` tabs inside the POS header (`/pos`, `/admin`, `/admin?tab=design`, `/admin?tab=marketing`), 4 storefront themes in `storefront.css`/`storefront.js`, announcement bar, opening hours, social links, discounts synced to POS, campaign tracker, FR/EN social copy generator, and printable vector QR flyer (`qrcode-generator@1.4.4/+esm`).
+  - Professional: added `professional_web/admin.js` (`/admin`), 4 design presets (`Editorial Classic`, `Modern Slate`, `Botanical Light`, `Bold Studio`), accent override, banner, social copy, campaigns, and printable QR flyer.
+- **Allonssy App `1.3.4+12`:**
+  - Added `MyWebsitesScreen` hub (`Profile Settings → My websites & marketing`) and 4-design/tagline/banner controls in `ProfessionalSiteEditor`.
+  - Built & deployed Flutter Web `1.3.4+12` to `https://app.allonssy.com` (`version.json` & `app_version.json`).
+  - Built signed Android release bundle (`app-release.aab`, `150.4 MB`) and released `1.3.4` (`versionCode=12`, FR/EN notes) to Google Play Console `production` track (commit `08692462056058317259`). Updated `app_version.json` `android` and `web` entries to `1.3.4` (`12`); `ios` remains `1.3.2` (`10`) until an iOS build is uploaded.
