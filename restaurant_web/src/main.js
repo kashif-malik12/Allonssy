@@ -1,4 +1,4 @@
-import { renderRegister,renderWebsite,hasLayout } from './templates.js?v=admin1';
+import { renderRegister,renderWebsite,hasLayout } from './templates.js?v=shopify1';
 
 
 async function initApp() {

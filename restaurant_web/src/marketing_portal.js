@@ -1,6 +1,6 @@
-// Owner Marketing Portal for Restaurant Websites & POS.
-// Strictly tenant-scoped via restaurant_owner_marketing_overview(), restaurant_owner_save_campaign(),
-// restaurant_owner_delete_campaign(), restaurant_discounts, and restaurant_owner_update_site().
+// Shopify-grade Owner Marketing Suite:
+// Funnel analytics, UTM sources, daily SVG trend, VIP Subscribers CRM (+ CSV export),
+// Welcome Offer Popup builder, Pixels (GA4 / Meta / TikTok), Playbooks, Campaigns, UTM Builder & QR Flyer.
 
 import qrcode from 'https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/+esm';
 
@@ -21,87 +21,75 @@ export function createMarketingPortal({
   onStoreUpdated,
   onOpenSiteAdmin,
 }) {
-  let section = 'overview'; // overview | promos | campaigns | share
+  let section = 'overview'; // overview | audience | promos | campaigns | utm | pixels
+  let days = 30;
   let loading = false;
   let loaded = false;
   let busy = false;
   let statusMsg = null;
+  let subFilter = '';
   let data = {
     is_test: Boolean(store.is_test_mode),
-    stats: {
-      orders_30d: 0,
-      revenue_30d: 0,
-      online_orders_30d: 0,
-      unique_customers: 0,
-      repeat_customers: 0,
-      discount_uses_30d: 0,
-      discount_total_30d: 0,
-    },
+    stats: {},
     top_items: [],
     recent_customers: [],
     campaigns: [],
     discounts: [],
   };
+  let suite = {
+    funnel: { page_views: 0, add_to_cart: 0, begin_checkout: 0, order_complete: 0, promo_clicks: 0, popup_views: 0, popup_converts: 0, newsletter_signups: 0 },
+    utm_sources: [],
+    trend: [],
+    subscriber_count: 0,
+    subscribers: [],
+  };
   let editingCampaign = null;
   let promoForm = { name: '', discount_type: 'percentage', value: '10' };
   let bannerText = store.announcement_bar || '';
   let bannerActive = Boolean(store.announcement_active);
+  const mc = () => (store.marketing_config && typeof store.marketing_config === 'object' ? store.marketing_config : {});
+  let popupCfg = {
+    enabled: Boolean(mc().popup?.enabled),
+    delay_seconds: Number(mc().popup?.delay_seconds) || 6,
+    title: mc().popup?.title || '',
+    subtitle: mc().popup?.subtitle || '',
+    promo_code: mc().popup?.promo_code || '',
+  };
+  let pixelCfg = {
+    ga4: mc().pixels?.ga4 || '',
+    meta: mc().pixels?.meta || '',
+    tiktok: mc().pixels?.tiktok || '',
+  };
+  let utmBuilder = { source: 'instagram', medium: 'social', campaign: 'weekend-offer', promo: '' };
   let copyTemplateIdx = 0;
 
-  function say(fr, en) {
-    return getLang() === 'en' ? en : fr;
-  }
-
-  function formatMoney(v) {
+  function say(fr, en) { return getLang() === 'en' ? en : fr; }
+  function money(v) {
     return new Intl.NumberFormat(getLang() === 'en' ? 'en-IE' : 'fr-FR', {
-      style: 'currency',
-      currency: store.currency || 'EUR',
+      style: 'currency', currency: store.currency || 'EUR',
     }).format(Number(v || 0));
   }
-
-  function siteUrl() {
+  function baseUrl() {
     return store.slug ? `https://${store.slug}.allonssy.com/` : new URL('./', window.location.href).href;
+  }
+  function trackedUrl() {
+    const u = new URL(baseUrl());
+    if (utmBuilder.source) u.searchParams.set('utm_source', utmBuilder.source.trim().toLowerCase());
+    if (utmBuilder.medium) u.searchParams.set('utm_medium', utmBuilder.medium.trim().toLowerCase());
+    if (utmBuilder.campaign) u.searchParams.set('utm_campaign', utmBuilder.campaign.trim().toLowerCase().replace(/\s+/g, '-'));
+    if (utmBuilder.promo) u.searchParams.set('promo', utmBuilder.promo.trim().toUpperCase());
+    return u.href;
   }
 
   function socialTemplates() {
+    const url = trackedUrl();
     const activePromo = (data.discounts || []).find(d => d.is_active !== false);
-    const promoLineFr = activePromo
-      ? `🎁 Offre du moment : ${activePromo.name} (${activePromo.discount_type === 'percentage' ? `-${activePromo.value}%` : `-${activePromo.value}€`}) !`
-      : '🔥 Commandez en ligne et gagnez du temps !';
-    const promoLineEn = activePromo
-      ? `🎁 Current offer: ${activePromo.name} (${activePromo.discount_type === 'percentage' ? `-${activePromo.value}%` : `-${activePromo.value}€`})!`
-      : '🔥 Order online for quick pickup!';
-    const url = siteUrl();
-    const loc = [store.city].filter(Boolean).join('');
+    const pFr = activePromo ? `🎁 ${activePromo.name} (${activePromo.discount_type === 'percentage' ? `-${activePromo.value}%` : `-${activePromo.value}€`})` : '🔥 Commande directe en ligne';
+    const pEn = activePromo ? `🎁 ${activePromo.name} (${activePromo.discount_type === 'percentage' ? `-${activePromo.value}%` : `-${activePromo.value}€`})` : '🔥 Direct online ordering';
     return [
-      {
-        label: say('Offre du week-end', 'Weekend Special'),
-        text: say(
-          `🍽️ Envie de vous régaler${loc ? ` à ${loc}` : ''} ? ${store.name} vous prépare vos plats préférés !\n${promoLineFr}\n👉 Commandez en direct (0% commission) : ${url}`,
-          `🍽️ Hungry${loc ? ` in ${loc}` : ''}? ${store.name} has your favorites ready fresh!\n${promoLineEn}\n👉 Order direct (0% commission): ${url}`,
-        ),
-      },
-      {
-        label: say('Code Promo', 'Promo Blast'),
-        text: say(
-          `🎉 Bon plan chez ${store.name} !\n${promoLineFr}\n📍 ${[store.address, store.city].filter(Boolean).join(', ')}\n📲 ${url}`,
-          `🎉 Special deal at ${store.name}!\n${promoLineEn}\n📍 ${[store.address, store.city].filter(Boolean).join(', ')}\n📲 ${url}`,
-        ),
-      },
-      {
-        label: say('Commande en ligne', 'Online Ordering'),
-        text: say(
-          `🚀 Évitez l’attente ! Consultez toute la carte de ${store.name} et commandez à emporter en 30 secondes.\n${url}`,
-          `🚀 Skip the line! Browse ${store.name}’s full menu and order pickup in 30 seconds.\n${url}`,
-        ),
-      },
-      {
-        label: say('Message fidélité', 'Thank You / Loyalty'),
-        text: say(
-          `❤️ Merci à tous nos clients${loc ? ` de ${loc}` : ''} ! Retrouvez toute notre carte fraîche sur ${url} — à très vite chez ${store.name}.`,
-          `❤️ Thank you to all our customers${loc ? ` in ${loc}` : ''}! Browse our fresh menu at ${url} — see you soon at ${store.name}.`,
-        ),
-      },
+      { label: say('Reel / Post', 'Reel / Post'), text: say(`🍽️ ${store.name}${store.city ? ` · ${store.city}` : ''}\n${pFr}\n👉 Commandez en 30s : ${url}`, `🍽️ ${store.name}${store.city ? ` · ${store.city}` : ''}\n${pEn}\n👉 Order in 30s: ${url}`) },
+      { label: say('WhatsApp VIP', 'WhatsApp VIP'), text: say(`Bonjour ! 🎉 Offre spéciale chez ${store.name} :\n${pFr}\nCliquez ici pour commander sans attente : ${url}`, `Hi! 🎉 Special deal at ${store.name}:\n${pEn}\nTap to skip the line: ${url}`) },
+      { label: say('E-mail Promo', 'Email Blast'), text: say(`Objet : ${pFr} chez ${store.name}\n\nNous vous préparons vos plats préférés tout chauds !\nCommandez directement sur notre site (0% commission) : ${url}`, `Subject: ${pEn} at ${store.name}\n\nYour favorite dishes are ready fresh!\nOrder direct with 0% commission: ${url}`) },
     ];
   }
 
@@ -109,429 +97,415 @@ export function createMarketingPortal({
     if (loading) return;
     loaded = true;
     if (demo) {
-      data.stats = { orders_30d: 42, revenue_30d: 894.5, online_orders_30d: 19, unique_customers: 28, repeat_customers: 11, discount_uses_30d: 6, discount_total_30d: 34.2 };
-      data.top_items = [{ name: 'Pizza Margherita', quantity: 18, revenue: 198 }, { name: 'Burger Classic', quantity: 14, revenue: 168 }];
-      data.recent_customers = [{ name: 'Samira D.', phone_hint: '••• 4821', orders: 4, spent: 76.5, last_order: new Date().toISOString() }];
-      rerender();
-      return;
+      data.stats = { orders_30d: 48, revenue_30d: 1094.5, online_orders_30d: 26, unique_customers: 32, repeat_customers: 14, discount_uses_30d: 9, discount_total_30d: 48.2 };
+      suite = {
+        funnel: { page_views: 420, add_to_cart: 112, begin_checkout: 54, order_complete: 26, promo_clicks: 38, popup_views: 190, popup_converts: 24, newsletter_signups: 19 },
+        utm_sources: [{ source: 'instagram', campaign: 'weekend-offer', visits: 180, orders: 12, revenue: 312.4 }, { source: 'qr_flyer', campaign: 'table-menu', visits: 95, orders: 9, revenue: 218 }],
+        trend: Array.from({ length: 14 }, (_, i) => ({ day: `J-${13 - i}`, visits: 18 + (i * 3) % 24, orders: 1 + i % 5 })),
+        subscriber_count: 24,
+        subscribers: [{ id: '1', name: 'Samira D.', email: 'samira@example.com', phone: '06 12 34 56 78', source: 'popup', tags: ['web', 'popup'], created_at: new Date().toISOString() }],
+      };
+      rerender(); return;
     }
     loading = true;
     try {
-      const { data: res, error } = await supabase.rpc('restaurant_owner_marketing_overview', {
-        p_store_id: store.id,
-      });
-      if (error) throw error;
-      if (res && typeof res === 'object') data = res;
+      const [ov, st] = await Promise.all([
+        supabase.rpc('restaurant_owner_marketing_overview', { p_store_id: store.id }),
+        supabase.rpc('restaurant_owner_marketing_suite', { p_store_id: store.id, p_days: days }),
+      ]);
+      if (ov.error) throw ov.error;
+      if (ov.data) data = ov.data;
+      if (!st.error && st.data) suite = st.data;
     } catch (e) {
-      statusMsg = { type: 'err', text: e?.message || say('Impossible de charger les données marketing.', 'Could not load marketing overview.') };
+      statusMsg = { type: 'err', text: e?.message || say('Erreur de chargement marketing.', 'Could not load marketing data.') };
     } finally {
       loading = false;
       rerender();
     }
   }
 
-  function channelBadge(ch) {
-    const map = {
-      social: ['bg-indigo-50 text-indigo-700', say('Réseaux', 'Social')],
-      promo: ['bg-orange-50 text-orange-700', say('Promo', 'Promo')],
-      banner: ['bg-teal-50 text-teal-700', say('Bandeau', 'Banner')],
-      email: ['bg-blue-50 text-blue-700', say('E-mail', 'Email')],
-      qr: ['bg-amber-50 text-amber-800', 'QR Flyer'],
+  async function saveMarketingConfig(rerender, okText) {
+    if (busy) return;
+    const nextConfig = {
+      ...mc(),
+      popup: {
+        enabled: Boolean(popupCfg.enabled),
+        delay_seconds: Math.max(2, Math.min(60, Number(popupCfg.delay_seconds) || 6)),
+        title: popupCfg.title.trim(),
+        subtitle: popupCfg.subtitle.trim(),
+        promo_code: popupCfg.promo_code.trim().toUpperCase(),
+      },
+      pixels: {
+        ga4: pixelCfg.ga4.trim().toUpperCase(),
+        meta: pixelCfg.meta.trim(),
+        tiktok: pixelCfg.tiktok.trim().toUpperCase(),
+      },
     };
-    const [cls, label] = map[ch] || map.social;
-    return `<span class="text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full ${cls}">${label}</span>`;
+    if (demo) {
+      store.marketing_config = nextConfig;
+      statusMsg = { type: 'ok', text: okText };
+      rerender(); return;
+    }
+    busy = true; statusMsg = null; rerender();
+    try {
+      const { data: res, error } = await supabase.rpc('restaurant_owner_save_design', {
+        p_store_id: store.id,
+        p_payload: { marketing_config: nextConfig },
+        p_mode: 'publish',
+      });
+      if (error) throw error;
+      store.marketing_config = res?.marketing_config || nextConfig;
+      onStoreUpdated?.(store);
+      statusMsg = { type: 'ok', text: okText };
+    } catch (e) {
+      statusMsg = { type: 'err', text: e?.message || say('Erreur.', 'Validation failed.') };
+    } finally { busy = false; rerender(); }
   }
 
-  function statusBadge(st) {
-    const map = {
-      active: ['bg-emerald-100 text-emerald-800', say('Actif', 'Active')],
-      paused: ['bg-amber-100 text-amber-800', say('En pause', 'Paused')],
-      draft: ['bg-slate-100 text-slate-600', say('Brouillon', 'Draft')],
-      ended: ['bg-red-50 text-red-700', say('Terminé', 'Ended')],
-    };
-    const [cls, label] = map[st] || map.draft;
-    return `<span class="text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full ${cls}">${label}</span>`;
+  function renderFunnel() {
+    const f = suite.funnel || {};
+    const steps = [
+      [say('Visites site', 'Storefront Visits'), Number(f.page_views || 0), '#0f766e'],
+      [say('Ajouts panier', 'Added to Cart'), Number(f.add_to_cart || 0), '#0284c7'],
+      [say('Paiement démarré', 'Checkout Started'), Number(f.begin_checkout || 0), '#d97706'],
+      [say('Commandes', 'Orders Completed'), Number(f.order_complete || 0), '#16a34a'],
+    ];
+    const maxV = Math.max(1, steps[0][1]);
+    return `<div class="space-y-2.5">
+      ${steps.map(([label, val, color], i) => {
+        const pct = Math.round((val / maxV) * 100);
+        const stepRate = i > 0 && steps[i - 1][1] > 0 ? Math.round((val / steps[i - 1][1]) * 100) + '%' : '';
+        return `<div>
+          <div class="flex items-center justify-between text-xs font-bold mb-1">
+            <span class="text-slate-700">${label}</span>
+            <span class="text-slate-900">${val} ${stepRate ? `<span class="text-[10px] font-semibold text-teal-700">(${stepRate})</span>` : ''}</span>
+          </div>
+          <div class="h-3 rounded-full bg-slate-100 overflow-hidden">
+            <div class="h-full rounded-full transition-all" style="width:${Math.max(val > 0 ? 5 : 0, pct)}%;background:${color}"></div>
+          </div>
+        </div>`;
+      }).join('')}
+    </div>`;
+  }
+
+  function renderTrendChart() {
+    const rows = Array.isArray(suite.trend) ? suite.trend : [];
+    if (!rows.length) return `<p class="text-xs text-slate-500">${say('Aucune donnée de tendance.', 'No trend data yet.')}</p>`;
+    const maxV = Math.max(1, ...rows.map(r => Number(r.visits || 0)));
+    return `<div class="flex items-end gap-1 h-28 pt-2">
+      ${rows.map(r => {
+        const vh = Math.max(4, Math.round((Number(r.visits || 0) / maxV) * 100));
+        const oh = Number(r.orders || 0) > 0 ? Math.max(6, Math.round((Number(r.orders || 0) / maxV) * 100)) : 0;
+        const shortDay = String(r.day || '').slice(-5);
+        return `<div class="flex-1 flex flex-col items-center justify-end h-full gap-0.5" title="${escapeHtml(r.day)}: ${r.visits} visits / ${r.orders} orders">
+          <div class="w-full flex items-end justify-center gap-0.5 flex-1">
+            <div class="w-1/2 rounded-t bg-teal-200" style="height:${vh}%"></div>
+            ${oh ? `<div class="w-1/2 rounded-t bg-orange-500" style="height:${oh}%"></div>` : ''}
+          </div>
+          <span class="text-[8px] text-slate-400 truncate max-w-full">${escapeHtml(shortDay)}</span>
+        </div>`;
+      }).join('')}
+    </div>
+    <div class="flex items-center gap-3 mt-2 text-[10px] font-bold text-slate-500">
+      <span><i class="inline-block w-2 h-2 rounded bg-teal-200 mr-1"></i>${say('Visites', 'Visits')}</span>
+      <span><i class="inline-block w-2 h-2 rounded bg-orange-500 mr-1"></i>${say('Commandes', 'Orders')}</span>
+    </div>`;
   }
 
   function renderHtml() {
     const s = data.stats || {};
-    const url = siteUrl();
-    const templates = socialTemplates();
-    const activeCopy = templates[copyTemplateIdx] || templates[0];
+    const url = trackedUrl();
+    const tpls = socialTemplates();
+    const activeCopy = tpls[copyTemplateIdx] || tpls[0];
     let qrSvg = '';
     try { qrSvg = makeQrSvg(url); } catch { qrSvg = ''; }
-    const maxQty = Math.max(1, ...(data.top_items || []).map(i => Number(i.quantity || 0)));
+    const filteredSubs = (suite.subscribers || []).filter(sub => {
+      if (!subFilter.trim()) return true;
+      const q = subFilter.toLowerCase();
+      return `${sub.name || ''} ${sub.email || ''} ${sub.phone || ''} ${sub.source || ''}`.toLowerCase().includes(q);
+    });
 
     return `
       <div class="flex-1 overflow-y-auto">
-        <div class="max-w-5xl mx-auto space-y-4 pb-10">
+        <div class="max-w-[1320px] mx-auto space-y-4 pb-10">
           <!-- Header -->
-          <div class="bg-white rounded-2xl border border-slate-200 shadow-sm p-4 sm:p-5 flex flex-col md:flex-row md:items-center justify-between gap-3">
+          <div class="bg-white rounded-2xl border border-slate-200 shadow-sm p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
             <div>
               <div class="flex items-center flex-wrap gap-2">
-                <h2 class="text-lg sm:text-xl font-black text-slate-900">📣 ${say('Portail Marketing', 'Marketing Portal')}</h2>
-                ${data.is_test ? `<span class="text-[11px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-300">${say('Statistiques test', 'Test metrics')}</span>` : ''}
+                <h2 class="text-lg sm:text-xl font-black text-slate-900">📣 ${say('Suite Marketing Pro', 'Marketing Suite')}</h2>
+                <span class="text-[11px] font-bold px-2 py-0.5 rounded-full bg-teal-50 text-teal-800 border border-teal-200">Shopify-Style</span>
+                ${data.is_test ? `<span class="text-[11px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-800">${say('Mode test', 'Test metrics')}</span>` : ''}
               </div>
-              <p class="text-xs text-slate-500 mt-1">${say('Attirez plus de clients avec vos promos, campagnes, posts prêts à publier et QR Code imprimable.', 'Grow repeat orders with promos, campaigns, ready-to-share posts, and printable QR flyers.')}</p>
+              <p class="text-xs text-slate-500 mt-1">${say('Funnel de conversion, CRM VIP, popup de bienvenue, campagnes UTM, QR Flyers et Pixels GA4/Meta.', 'Conversion funnel, VIP audience CRM, welcome popups, UTM links, QR flyers & GA4/Meta pixels.')}</p>
             </div>
-            <div class="flex items-center gap-2 shrink-0">
-              <button type="button" id="mk-refresh" class="px-3 py-2 rounded-xl border border-slate-200 hover:bg-slate-50 text-xs font-bold text-slate-700">↻ ${say('Actualiser', 'Refresh')}</button>
-              <button type="button" id="mk-open-design" class="px-3 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold">🎨 ${say('Design du site', 'Site Design')}</button>
+            <div class="flex items-center flex-wrap gap-2">
+              <select id="mk-days" class="rounded-xl border border-slate-300 px-2.5 py-2 text-xs font-bold bg-white">
+                ${[7, 30, 90].map(d => `<option value="${d}" ${days === d ? 'selected' : ''}>${d} ${say('jours', 'days')}</option>`).join('')}
+              </select>
+              <button type="button" id="mk-refresh" class="px-3 py-2 rounded-xl border border-slate-200 hover:bg-slate-50 text-xs font-bold">↻ ${say('Actualiser', 'Refresh')}</button>
+              <button type="button" id="mk-open-design" class="px-3 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold">🎨 ${say('Theme Studio', 'Theme Studio')}</button>
             </div>
           </div>
 
-          ${statusMsg ? `
-            <div role="status" class="rounded-xl px-4 py-2.5 text-sm font-semibold border ${statusMsg.type === 'ok' ? 'bg-emerald-50 border-emerald-200 text-emerald-800' : 'bg-red-50 border-red-200 text-red-800'}">
-              ${escapeHtml(statusMsg.text)}
-            </div>
-          ` : ''}
+          ${statusMsg ? `<div role="status" class="rounded-xl px-4 py-2 text-sm font-semibold border ${statusMsg.type === 'ok' ? 'bg-emerald-50 border-emerald-200 text-emerald-800' : 'bg-red-50 border-red-200 text-red-800'}">${escapeHtml(statusMsg.text)}</div>` : ''}
 
-          <!-- Section Tabs -->
+          <!-- Navigation -->
           <div class="inline-flex flex-wrap bg-white border border-slate-200 p-1 rounded-xl gap-1">
             ${[
-              ['overview', `📊 ${say('Aperçu', 'Overview')}`],
-              ['promos', `🏷️ ${say('Promos & Bandeau', 'Promos & Banner')}`],
-              ['campaigns', `🎯 ${say('Campagnes', 'Campaigns')}`],
-              ['share', `📲 ${say('Partage & QR', 'Share & QR')}`],
-            ].map(([id, label]) => `
-              <button type="button" data-mk-section="${id}" class="px-3.5 py-2 rounded-lg text-xs font-extrabold transition ${section === id ? 'bg-teal-700 text-white shadow' : 'text-slate-600 hover:bg-slate-100'}">${label}</button>
-            `).join('')}
+              ['overview', `📊 ${say('Funnel & Stats', 'Funnel & Stats')}`],
+              ['audience', `👥 ${say('Audience VIP', 'Audience CRM')} (${suite.subscriber_count || 0})`],
+              ['promos', `🎁 ${say('Promos & Popup', 'Promos & Popup')}`],
+              ['campaigns', `⚡ ${say('Playbooks & Campagnes', 'Playbooks & Campaigns')}`],
+              ['utm', `🔗 ${say('Liens UTM & QR', 'UTM Links & QR')}`],
+              ['pixels', `📡 ${say('Pixels & GA4', 'Pixels & Tracking')}`],
+            ].map(([id, label]) => `<button type="button" data-mk-section="${id}" class="px-3 py-2 rounded-lg text-xs font-extrabold transition ${section === id ? 'bg-teal-700 text-white shadow' : 'text-slate-600 hover:bg-slate-100'}">${label}</button>`).join('')}
           </div>
-
-          ${loading && !loaded ? `<div class="p-8 text-center text-sm text-slate-500">${say('Chargement…', 'Loading…')}</div>` : ''}
 
           ${section === 'overview' ? `
             <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
-              <div class="bg-white rounded-2xl border border-slate-200 p-4">
-                <div class="text-[11px] font-bold uppercase text-slate-500">${say('CA (30 jours)', 'Revenue (30d)')}</div>
-                <div class="text-2xl font-black text-slate-900 mt-1">${formatMoney(s.revenue_30d)}</div>
-                <div class="text-[11px] text-slate-500 mt-0.5">${Number(s.orders_30d || 0)} ${say('commandes', 'orders')}</div>
-              </div>
-              <div class="bg-white rounded-2xl border border-slate-200 p-4">
-                <div class="text-[11px] font-bold uppercase text-slate-500">${say('Commandes en ligne', 'Online orders')}</div>
-                <div class="text-2xl font-black text-teal-700 mt-1">${Number(s.online_orders_30d || 0)}</div>
-                <div class="text-[11px] text-slate-500 mt-0.5">${s.orders_30d ? Math.round((Number(s.online_orders_30d || 0) / Number(s.orders_30d)) * 100) : 0}% ${say('du total', 'of total')}</div>
-              </div>
-              <div class="bg-white rounded-2xl border border-slate-200 p-4">
-                <div class="text-[11px] font-bold uppercase text-slate-500">${say('Clients fidèles', 'Repeat customers')}</div>
-                <div class="text-2xl font-black text-orange-600 mt-1">${Number(s.repeat_customers || 0)}</div>
-                <div class="text-[11px] text-slate-500 mt-0.5">${Number(s.unique_customers || 0)} ${say('clients identifiés', 'identified')}</div>
-              </div>
-              <div class="bg-white rounded-2xl border border-slate-200 p-4">
-                <div class="text-[11px] font-bold uppercase text-slate-500">${say('Remises utilisées', 'Discounts used')}</div>
-                <div class="text-2xl font-black text-slate-900 mt-1">${Number(s.discount_uses_30d || 0)}</div>
-                <div class="text-[11px] text-slate-500 mt-0.5">${formatMoney(s.discount_total_30d)} ${say('offerts', 'given')}</div>
-              </div>
+              <div class="bg-white rounded-2xl border border-slate-200 p-4"><div class="text-[11px] font-bold uppercase text-slate-500">${say('Chiffre d’affaires', 'Revenue')}</div><div class="text-2xl font-black text-slate-900 mt-1">${money(s.revenue_30d)}</div><div class="text-[11px] text-slate-500">${Number(s.orders_30d || 0)} ${say('commandes', 'orders')}</div></div>
+              <div class="bg-white rounded-2xl border border-slate-200 p-4"><div class="text-[11px] font-bold uppercase text-slate-500">${say('Conversion visite → cmd', 'Conversion rate')}</div><div class="text-2xl font-black text-teal-700 mt-1">${suite.funnel?.page_views ? ((Number(suite.funnel.order_complete || 0) / Number(suite.funnel.page_views)) * 100).toFixed(1) : '0.0'}%</div><div class="text-[11px] text-slate-500">${Number(suite.funnel?.page_views || 0)} ${say('visites', 'visits')}</div></div>
+              <div class="bg-white rounded-2xl border border-slate-200 p-4"><div class="text-[11px] font-bold uppercase text-slate-500">${say('Abonnés VIP', 'VIP Subscribers')}</div><div class="text-2xl font-black text-indigo-700 mt-1">${Number(suite.subscriber_count || 0)}</div><div class="text-[11px] text-slate-500">${Number(suite.funnel?.popup_converts || 0)} ${say('via popup', 'from popup')}</div></div>
+              <div class="bg-white rounded-2xl border border-slate-200 p-4"><div class="text-[11px] font-bold uppercase text-slate-500">${say('Clients fidèles', 'Repeat buyers')}</div><div class="text-2xl font-black text-orange-600 mt-1">${Number(s.repeat_customers || 0)}</div><div class="text-[11px] text-slate-500">${Number(s.discount_uses_30d || 0)} ${say('promos utilisées', 'promos used')}</div></div>
             </div>
 
             <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
-              <section class="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5">
-                <h3 class="text-sm font-black text-slate-900 mb-3">🔥 ${say('Meilleures ventes (30j)', 'Top selling items (30d)')}</h3>
-                ${(data.top_items || []).length ? `
-                  <div class="space-y-3">
-                    ${data.top_items.map(item => `
-                      <div>
-                        <div class="flex items-center justify-between text-xs font-bold text-slate-800 mb-1">
-                          <span class="truncate">${escapeHtml(item.name)}</span>
-                          <span class="shrink-0 ml-2">${Number(item.quantity)}× · ${formatMoney(item.revenue)}</span>
-                        </div>
-                        <div class="h-2 rounded-full bg-slate-100 overflow-hidden">
-                          <div class="h-full rounded-full bg-teal-600" style="width:${Math.max(8, Math.round((Number(item.quantity) / maxQty) * 100))}%"></div>
-                        </div>
-                      </div>
-                    `).join('')}
-                  </div>
-                ` : `<p class="text-xs text-slate-500">${say('Pas encore de ventes sur les 30 derniers jours.', 'No sales recorded in the last 30 days yet.')}</p>`}
-              </section>
-
-              <section class="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5">
-                <h3 class="text-sm font-black text-slate-900 mb-3">👥 ${say('Clients récents', 'Recent customers')}</h3>
-                ${(data.recent_customers || []).length ? `
-                  <div class="divide-y divide-slate-100">
-                    ${data.recent_customers.map(c => `
-                      <div class="py-2 flex items-center justify-between gap-2 text-xs">
-                        <div class="min-w-0">
-                          <div class="font-bold text-slate-900 truncate">${escapeHtml(c.name)} ${c.phone_hint ? `<span class="text-slate-400 font-normal">${escapeHtml(c.phone_hint)}</span>` : ''}</div>
-                          <div class="text-[11px] text-slate-500">${Number(c.orders)} ${say('cmd', 'orders')} · ${formatMoney(c.spent)}</div>
-                        </div>
-                        <span class="text-[11px] font-semibold text-slate-400 shrink-0">${c.last_order ? new Date(c.last_order).toLocaleDateString(getLang() === 'en' ? 'en-GB' : 'fr-FR') : ''}</span>
-                      </div>
-                    `).join('')}
-                  </div>
-                ` : `<p class="text-xs text-slate-500">${say('Les clients apparaîtront ici dès les premières commandes nommées.', 'Customers appear here once named orders arrive.')}</p>`}
-              </section>
+              <section class="bg-white rounded-2xl border border-slate-200 p-5"><h3 class="text-sm font-black text-slate-900 mb-3">Conversion Funnel (${days}j)</h3>${renderFunnel()}</section>
+              <section class="bg-white rounded-2xl border border-slate-200 p-5"><h3 class="text-sm font-black text-slate-900 mb-3">${say('Tendance quotidienne (14j)', 'Daily trend (14d)')}</h3>${renderTrendChart()}</section>
             </div>
+
+            <section class="bg-white rounded-2xl border border-slate-200 p-5">
+              <h3 class="text-sm font-black text-slate-900 mb-3">🌐 ${say('Sources de trafic & Campagnes UTM', 'Traffic sources & UTM attribution')}</h3>
+              ${(suite.utm_sources || []).length ? `<div class="overflow-x-auto"><table class="w-full text-xs text-left">
+                <thead><tr class="border-b border-slate-200 text-slate-500 uppercase text-[10px]"><th class="py-2">${say('Source', 'Source')}</th><th class="py-2">${say('Campagne', 'Campaign')}</th><th class="py-2 text-right">${say('Visites', 'Visits')}</th><th class="py-2 text-right">${say('Commandes', 'Orders')}</th><th class="py-2 text-right">${say('Revenus', 'Revenue')}</th></tr></thead>
+                <tbody class="divide-y divide-slate-100">${suite.utm_sources.map(u => `<tr><td class="py-2 font-bold">${escapeHtml(u.source)}</td><td class="py-2 text-slate-600">${escapeHtml(u.campaign)}</td><td class="py-2 text-right">${u.visits}</td><td class="py-2 text-right font-bold text-teal-700">${u.orders}</td><td class="py-2 text-right font-bold">${money(u.revenue)}</td></tr>`).join('')}</tbody>
+              </table></div>` : `<p class="text-xs text-slate-500">${say('Partagez un lien UTM ou QR Flyer pour voir quelles campagnes génèrent le plus de commandes.', 'Share a tracked UTM link or QR flyer to see which channels drive real orders.')}</p>`}
+            </section>
+          ` : section === 'audience' ? `
+            <section class="bg-white rounded-2xl border border-slate-200 p-5 space-y-4">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 class="text-sm font-black text-slate-900">${say('Audience & Abonnés VIP', 'Audience & VIP Subscribers')} (${suite.subscriber_count || 0})</h3>
+                  <p class="text-xs text-slate-500">${say('Collectés via votre section Club VIP et votre popup de bienvenue.', 'Collected from your storefront VIP section and welcome popup.')}</p>
+                </div>
+                <div class="flex items-center gap-2">
+                  <input id="mk-sub-search" value="${escapeHtml(subFilter)}" placeholder="${say('Rechercher…', 'Search…')}" class="rounded-xl border border-slate-300 px-3 py-1.5 text-xs">
+                  <button type="button" id="mk-export-csv" class="px-3 py-2 rounded-xl bg-slate-900 text-white text-xs font-bold">⬇ CSV</button>
+                </div>
+              </div>
+              ${filteredSubs.length ? `<div class="overflow-x-auto"><table class="w-full text-xs text-left">
+                <thead><tr class="border-b border-slate-200 text-slate-500 uppercase text-[10px]"><th class="py-2">${say('Nom', 'Name')}</th><th class="py-2">Email</th><th class="py-2">${say('Tél', 'Phone')}</th><th class="py-2">${say('Source', 'Source')}</th><th class="py-2">${say('Date', 'Joined')}</th></tr></thead>
+                <tbody class="divide-y divide-slate-100">${filteredSubs.map(sub => `<tr>
+                  <td class="py-2 font-bold">${escapeHtml(sub.name || '—')}</td>
+                  <td class="py-2">${escapeHtml(sub.email || '—')}</td>
+                  <td class="py-2">${escapeHtml(sub.phone || '—')}</td>
+                  <td class="py-2"><span class="px-2 py-0.5 rounded-full bg-slate-100 text-[10px] font-bold uppercase">${escapeHtml(sub.source || 'web')}</span></td>
+                  <td class="py-2 text-slate-500">${sub.created_at ? new Date(sub.created_at).toLocaleDateString() : ''}</td>
+                </tr>`).join('')}</tbody>
+              </table></div>` : `<p class="text-xs text-slate-500">${say('Aucun abonné pour le moment. Activez le Popup de bienvenue ou la section Club VIP !', 'No subscribers yet. Enable the Welcome Popup or VIP Newsletter section!')}</p>`}
+            </section>
           ` : section === 'promos' ? `
-            <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
-              <section class="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 space-y-3">
-                <h3 class="text-sm font-black text-slate-900">📣 ${say('Bandeau d’annonce en direct', 'Live storefront banner')}</h3>
-                <p class="text-xs text-slate-500">${say('Affiché tout en haut de votre site client pour mettre en avant une offre.', 'Shown right at the top of your customer website to highlight a deal.')}</p>
-                <label class="flex items-center justify-between rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-xs font-bold cursor-pointer">
-                  <span>${say('Activer le bandeau', 'Show banner on website')}</span>
+            <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
+              <section class="bg-white rounded-2xl border border-slate-200 p-5 space-y-3">
+                <h3 class="text-sm font-black text-slate-900">📣 ${say('Bandeau d’annonce', 'Announcement Bar')}</h3>
+                <label class="flex items-center justify-between text-xs font-bold rounded-xl border border-slate-200 bg-slate-50 px-3 py-2">
+                  <span>${say('Activer', 'Active')}</span>
                   <input type="checkbox" id="mk-banner-active" ${bannerActive ? 'checked' : ''} class="w-4 h-4 accent-teal-600">
                 </label>
-                <input type="text" id="mk-banner-text" maxlength="180" value="${escapeHtml(bannerText)}" placeholder="${say('Ex : 1 pizza achetée = 1 boisson offerte ce soir !', 'e.g. Free drink with any large pizza tonight!')}" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm">
-                <button type="button" id="mk-save-banner" ${busy ? 'disabled' : ''} class="px-4 py-2 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-extrabold">${say('Mettre à jour le bandeau', 'Save banner')}</button>
+                <input id="mk-banner-text" maxlength="180" value="${escapeHtml(bannerText)}" placeholder="-10% avec le code BIENVENUE" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm">
+                <button type="button" id="mk-save-banner" class="w-full py-2 rounded-xl bg-teal-700 text-white text-xs font-extrabold">${say('Publier le bandeau', 'Save banner')}</button>
               </section>
 
-              <section class="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 space-y-3">
-                <h3 class="text-sm font-black text-slate-900">🏷️ ${say('Créer une remise (synchronisée POS)', 'Create discount (synced to POS)')}</h3>
-                <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                  <input type="text" id="mk-promo-name" value="${escapeHtml(promoForm.name)}" placeholder="${say('Nom (ex: MIDI10)', 'Name (e.g. LUNCH10)')}" class="sm:col-span-3 rounded-xl border border-slate-300 px-3 py-2 text-sm">
-                  <select id="mk-promo-type" class="rounded-xl border border-slate-300 px-3 py-2 text-sm bg-white">
-                    <option value="percentage" ${promoForm.discount_type === 'percentage' ? 'selected' : ''}>% ${say('Pourcentage', 'Percent')}</option>
-                    <option value="fixed" ${promoForm.discount_type === 'fixed' ? 'selected' : ''}>€ ${say('Montant fixe', 'Fixed amount')}</option>
-                  </select>
-                  <input type="number" step="0.5" min="0.5" max="100" id="mk-promo-val" value="${escapeHtml(promoForm.value)}" class="rounded-xl border border-slate-300 px-3 py-2 text-sm">
-                  <button type="button" id="mk-add-promo" ${busy ? 'disabled' : ''} class="rounded-xl bg-orange-600 hover:bg-orange-700 text-white text-xs font-extrabold px-3 py-2">+ ${say('Ajouter', 'Add')}</button>
+              <section class="bg-white rounded-2xl border border-slate-200 p-5 space-y-2.5">
+                <h3 class="text-sm font-black text-slate-900">🎉 ${say('Popup Offre de Bienvenue', 'Welcome Offer Popup')}</h3>
+                <label class="flex items-center justify-between text-xs font-bold rounded-xl border border-slate-200 bg-slate-50 px-3 py-2">
+                  <span>${say('Afficher le popup', 'Enable popup')}</span>
+                  <input type="checkbox" id="mk-pop-enabled" ${popupCfg.enabled ? 'checked' : ''} class="w-4 h-4 accent-teal-600">
+                </label>
+                <input id="mk-pop-title" value="${escapeHtml(popupCfg.title)}" placeholder="${say('-10% sur votre 1re commande', '10% off your first order')}" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs">
+                <input id="mk-pop-sub" value="${escapeHtml(popupCfg.subtitle)}" placeholder="${say('Inscrivez-vous au Club VIP', 'Join our VIP list')}" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs">
+                <div class="grid grid-cols-2 gap-2">
+                  <input id="mk-pop-code" value="${escapeHtml(popupCfg.promo_code)}" placeholder="WELCOME10" class="rounded-xl border border-slate-300 px-3 py-2 text-xs uppercase">
+                  <input id="mk-pop-delay" type="number" min="2" max="60" value="${escapeHtml(popupCfg.delay_seconds)}" placeholder="6s" class="rounded-xl border border-slate-300 px-3 py-2 text-xs">
                 </div>
+                <button type="button" id="mk-save-popup" class="w-full py-2 rounded-xl bg-indigo-700 text-white text-xs font-extrabold">${say('Enregistrer le popup', 'Save popup')}</button>
+              </section>
 
-                <div class="divide-y divide-slate-100 pt-2">
-                  ${(data.discounts || []).length ? data.discounts.map(d => `
-                    <div class="py-2 flex items-center justify-between gap-2 text-xs">
-                      <div class="min-w-0">
-                        <div class="font-bold text-slate-900 truncate">${escapeHtml(d.name)}</div>
-                        <div class="text-slate-500 font-semibold">${d.discount_type === 'percentage' ? `-${d.value}%` : `-${Number(d.value).toFixed(2)}€`}</div>
-                      </div>
-                      <div class="flex items-center gap-1.5 shrink-0">
-                        <button type="button" data-mk-toggle-promo="${d.id}" data-active="${d.is_active !== false ? '1' : '0'}" class="px-2.5 py-1 rounded-lg text-[11px] font-bold ${d.is_active !== false ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-100 text-slate-600'}">
-                          ${d.is_active !== false ? say('Actif', 'Active') : say('Pause', 'Off')}
-                        </button>
-                        <button type="button" data-mk-del-promo="${d.id}" class="px-2 py-1 rounded-lg bg-red-50 text-red-700 hover:bg-red-100 text-[11px] font-bold">✕</button>
-                      </div>
+              <section class="bg-white rounded-2xl border border-slate-200 p-5 space-y-3">
+                <h3 class="text-sm font-black text-slate-900">🏷️ ${say('Remises POS synchronisées', 'POS-Synced Discounts')}</h3>
+                <input id="mk-promo-name" value="${escapeHtml(promoForm.name)}" placeholder="EX: WEEKEND10" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs">
+                <div class="grid grid-cols-3 gap-1.5">
+                  <select id="mk-promo-type" class="rounded-xl border border-slate-300 px-2 py-2 text-xs bg-white"><option value="percentage">%</option><option value="fixed">€</option></select>
+                  <input id="mk-promo-val" type="number" step="0.5" value="${escapeHtml(promoForm.value)}" class="rounded-xl border border-slate-300 px-2 py-2 text-xs">
+                  <button type="button" id="mk-add-promo" class="rounded-xl bg-orange-600 text-white text-xs font-extrabold">+ ${say('Créer', 'Add')}</button>
+                </div>
+                <div class="divide-y divide-slate-100">
+                  ${(data.discounts || []).map(d => `<div class="py-2 flex items-center justify-between text-xs">
+                    <span class="font-bold truncate">${escapeHtml(d.name)} · ${d.discount_type === 'percentage' ? `-${d.value}%` : `-${Number(d.value).toFixed(2)}€`}</span>
+                    <div class="flex gap-1">
+                      <button type="button" data-mk-toggle-promo="${d.id}" data-active="${d.is_active !== false ? '1' : '0'}" class="px-2 py-0.5 rounded text-[10px] font-bold ${d.is_active !== false ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-100 text-slate-500'}">${d.is_active !== false ? 'ON' : 'OFF'}</button>
+                      <button type="button" data-mk-del-promo="${d.id}" class="px-1.5 py-0.5 rounded bg-red-50 text-red-700 text-[10px] font-bold">✕</button>
                     </div>
-                  `).join('') : `<p class="text-xs text-slate-500 py-2">${say('Aucune remise créée pour le moment.', 'No discounts created yet.')}</p>`}
+                  </div>`).join('')}
                 </div>
               </section>
             </div>
           ` : section === 'campaigns' ? `
-            <div class="grid grid-cols-1 lg:grid-cols-5 gap-4">
-              <section class="lg:col-span-2 bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 space-y-3 h-fit">
-                <h3 class="text-sm font-black text-slate-900">${editingCampaign?.id ? say('Modifier la campagne', 'Edit campaign') : say('Nouvelle campagne', 'New campaign')}</h3>
-                <label class="block text-xs font-bold text-slate-700">${say('Titre', 'Title')}
-                  <input type="text" id="mk-camp-title" maxlength="100" value="${escapeHtml(editingCampaign?.title || '')}" placeholder="${say('Ex : Promo Vendredi soir', 'e.g. Friday Night Deal')}" class="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm font-normal">
-                </label>
+            <div class="space-y-4">
+              <div class="grid grid-cols-1 md:grid-cols-4 gap-3">
+                ${[
+                  ['🎉', say('Popup Bienvenue', 'Welcome Popup'), popupCfg.enabled, 'promos'],
+                  ['📣', say('Bandeau Flash', 'Flash Banner'), bannerActive, 'promos'],
+                  ['📱', say('QR Tracké', 'Tracked QR Flyer'), true, 'utm'],
+                  ['📡', say('Pixels GA4/Meta', 'Pixels & Retargeting'), Boolean(pixelCfg.ga4 || pixelCfg.meta), 'pixels'],
+                ].map(([ic, title, on, target]) => `<button type="button" data-mk-jump="${target}" class="text-left bg-white rounded-2xl border border-slate-200 p-4 hover:border-teal-500 transition">
+                  <div class="flex items-center justify-between mb-1"><span class="text-xl">${ic}</span><span class="text-[10px] font-extrabold px-2 py-0.5 rounded-full ${on ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-100 text-slate-500'}">${on ? say('ACTIF', 'ACTIVE') : say('CONFIGURER', 'SET UP')}</span></div>
+                  <div class="text-xs font-black text-slate-900">${title}</div>
+                </button>`).join('')}
+              </div>
+
+              <div class="grid grid-cols-1 lg:grid-cols-5 gap-4">
+                <section class="lg:col-span-2 bg-white rounded-2xl border border-slate-200 p-5 space-y-2.5 h-fit">
+                  <h3 class="text-sm font-black text-slate-900">${editingCampaign?.id ? say('Modifier la campagne', 'Edit campaign') : say('Nouvelle campagne', 'New campaign')}</h3>
+                  <input id="mk-camp-title" placeholder="${say('Titre', 'Title')}" value="${escapeHtml(editingCampaign?.title || '')}" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs">
+                  <div class="grid grid-cols-2 gap-2">
+                    <select id="mk-camp-channel" class="rounded-xl border border-slate-300 px-2 py-2 text-xs bg-white">${[['social','Social'],['promo','Promo'],['banner','Banner'],['qr','QR Flyer'],['email','Email']].map(([v,l]) => `<option value="${v}" ${(editingCampaign?.channel || 'social') === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
+                    <select id="mk-camp-status" class="rounded-xl border border-slate-300 px-2 py-2 text-xs bg-white">${[['active','Active'],['draft','Draft'],['paused','Paused'],['ended','Ended']].map(([v,l]) => `<option value="${v}" ${(editingCampaign?.status || 'active') === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
+                  </div>
+                  <input id="mk-camp-code" placeholder="PROMO CODE" value="${escapeHtml(editingCampaign?.promo_code || '')}" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs uppercase">
+                  <textarea id="mk-camp-msg" rows="3" placeholder="Message" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs">${escapeHtml(editingCampaign?.message || '')}</textarea>
+                  <button type="button" id="mk-save-camp" class="w-full py-2.5 rounded-xl bg-teal-700 text-white text-xs font-extrabold">${say('Enregistrer', 'Save')}</button>
+                </section>
+                <section class="lg:col-span-3 bg-white rounded-2xl border border-slate-200 p-5 space-y-2.5">
+                  <h3 class="text-sm font-black text-slate-900">${say('Campagnes', 'Campaigns')} (${(data.campaigns || []).length})</h3>
+                  ${(data.campaigns || []).map(c => `<div class="rounded-xl border border-slate-200 p-3 flex items-start justify-between gap-2">
+                    <div class="min-w-0"><div class="text-xs font-black">${escapeHtml(c.title)} <span class="text-[10px] font-bold text-teal-700 uppercase">· ${escapeHtml(c.channel)} · ${escapeHtml(c.status)}</span></div><p class="text-xs text-slate-600 mt-0.5">${escapeHtml(c.message || '')}</p></div>
+                    <div class="flex gap-1 shrink-0"><button type="button" data-mk-edit-camp="${c.id}" class="px-2 py-1 rounded bg-slate-100 text-[11px] font-bold">Edit</button><button type="button" data-mk-del-camp="${c.id}" class="px-2 py-1 rounded bg-red-50 text-red-700 text-[11px] font-bold">✕</button></div>
+                  </div>`).join('')}
+                </section>
+              </div>
+            </div>
+          ` : section === 'utm' ? `
+            <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+              <section class="bg-white rounded-2xl border border-slate-200 p-5 space-y-3">
+                <h3 class="text-sm font-black text-slate-900">🔗 ${say('Générateur de lien UTM & Messages', 'UTM Link & Social Copy Builder')}</h3>
                 <div class="grid grid-cols-2 gap-2">
-                  <label class="block text-xs font-bold text-slate-700">${say('Canal', 'Channel')}
-                    <select id="mk-camp-channel" class="mt-1 w-full rounded-xl border border-slate-300 px-2.5 py-2 text-sm bg-white font-normal">
-                      ${[['social', say('Réseaux', 'Social')], ['promo', 'Promo'], ['banner', say('Bandeau', 'Banner')], ['qr', 'QR Flyer'], ['email', 'E-mail']].map(([v, l]) => `<option value="${v}" ${(editingCampaign?.channel || 'social') === v ? 'selected' : ''}>${l}</option>`).join('')}
-                    </select>
-                  </label>
-                  <label class="block text-xs font-bold text-slate-700">${say('Statut', 'Status')}
-                    <select id="mk-camp-status" class="mt-1 w-full rounded-xl border border-slate-300 px-2.5 py-2 text-sm bg-white font-normal">
-                      ${[['draft', say('Brouillon', 'Draft')], ['active', say('Actif', 'Active')], ['paused', say('Pause', 'Paused')], ['ended', say('Terminé', 'Ended')]].map(([v, l]) => `<option value="${v}" ${(editingCampaign?.status || 'active') === v ? 'selected' : ''}>${l}</option>`).join('')}
-                    </select>
-                  </label>
+                  <label class="text-[11px] font-bold">Source<select id="mk-utm-source" class="mt-1 w-full rounded-xl border border-slate-300 px-2 py-2 text-xs bg-white">${['instagram','tiktok','facebook','whatsapp','qr_flyer','email','google'].map(x => `<option value="${x}" ${utmBuilder.source === x ? 'selected' : ''}>${x}</option>`).join('')}</select></label>
+                  <label class="text-[11px] font-bold">Campaign<input id="mk-utm-camp" value="${escapeHtml(utmBuilder.campaign)}" class="mt-1 w-full rounded-xl border border-slate-300 px-2.5 py-2 text-xs"></label>
                 </div>
-                <label class="block text-xs font-bold text-slate-700">${say('Code promo (optionnel)', 'Promo code (optional)')}
-                  <input type="text" id="mk-camp-code" maxlength="32" value="${escapeHtml(editingCampaign?.promo_code || '')}" class="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm uppercase font-normal">
-                </label>
-                <label class="block text-xs font-bold text-slate-700">${say('Message / Notes', 'Message / Notes')}
-                  <textarea id="mk-camp-msg" rows="3" maxlength="600" class="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm font-normal">${escapeHtml(editingCampaign?.message || '')}</textarea>
-                </label>
-                <div class="grid grid-cols-2 gap-2">
-                  <label class="block text-xs font-bold text-slate-700">${say('Début', 'Start')}
-                    <input type="date" id="mk-camp-start" value="${escapeHtml(editingCampaign?.starts_at || '')}" class="mt-1 w-full rounded-xl border border-slate-300 px-2 py-1.5 text-xs font-normal">
-                  </label>
-                  <label class="block text-xs font-bold text-slate-700">${say('Fin', 'End')}
-                    <input type="date" id="mk-camp-end" value="${escapeHtml(editingCampaign?.ends_at || '')}" class="mt-1 w-full rounded-xl border border-slate-300 px-2 py-1.5 text-xs font-normal">
-                  </label>
-                </div>
-                <div class="flex gap-2 pt-1">
-                  <button type="button" id="mk-save-camp" ${busy ? 'disabled' : ''} class="flex-1 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-extrabold py-2.5">${say('Enregistrer', 'Save campaign')}</button>
-                  ${editingCampaign?.id ? `<button type="button" id="mk-cancel-camp" class="rounded-xl border border-slate-300 px-3 py-2 text-xs font-bold">${say('Annuler', 'Cancel')}</button>` : ''}
+                <input id="mk-utm-promo" value="${escapeHtml(utmBuilder.promo)}" placeholder="${say('Code promo auto (opt.)', 'Promo tag (optional)')}" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs uppercase">
+                <div class="p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs font-mono break-all">${escapeHtml(url)}</div>
+                <button type="button" id="mk-copy-utm" class="px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-bold">📋 ${say('Copier le lien tracké', 'Copy tracked link')}</button>
+
+                <div class="pt-3 border-t border-slate-100 space-y-2">
+                  <div class="flex flex-wrap gap-1">${tpls.map((t, i) => `<button type="button" data-mk-copy-tpl="${i}" class="px-2.5 py-1 rounded-lg text-[11px] font-bold ${i === copyTemplateIdx ? 'bg-teal-700 text-white' : 'bg-slate-100 text-slate-700'}">${escapeHtml(t.label)}</button>`).join('')}</div>
+                  <textarea id="mk-copy-box" rows="4" class="w-full rounded-xl border border-slate-300 p-2.5 text-xs">${escapeHtml(activeCopy.text)}</textarea>
+                  <div class="flex gap-2">
+                    <button type="button" id="mk-copy-post" class="px-3 py-2 rounded-xl bg-teal-700 text-white text-xs font-bold">Copy</button>
+                    <a target="_blank" rel="noopener noreferrer" href="https://wa.me/?text=${encodeURIComponent(activeCopy.text)}" class="px-3 py-2 rounded-xl bg-emerald-600 text-white text-xs font-bold">WhatsApp ↗</a>
+                  </div>
                 </div>
               </section>
 
-              <section class="lg:col-span-3 bg-white rounded-2xl border border-slate-200 p-4 sm:p-5">
-                <h3 class="text-sm font-black text-slate-900 mb-3">${say('Vos campagnes', 'Your campaigns')} (${(data.campaigns || []).length})</h3>
-                ${(data.campaigns || []).length ? `
-                  <div class="space-y-3">
-                    ${data.campaigns.map(c => `
-                      <article class="rounded-xl border border-slate-200 p-3.5 space-y-2">
-                        <div class="flex items-start justify-between gap-2">
-                          <div class="min-w-0">
-                            <div class="flex items-center flex-wrap gap-1.5 mb-1">
-                              ${channelBadge(c.channel)} ${statusBadge(c.status)}
-                              ${c.promo_code ? `<span class="text-[10px] font-mono font-bold px-2 py-0.5 rounded bg-slate-900 text-white">${escapeHtml(c.promo_code)}</span>` : ''}
-                            </div>
-                            <h4 class="font-extrabold text-sm text-slate-900 truncate">${escapeHtml(c.title)}</h4>
-                          </div>
-                          <div class="flex items-center gap-1 shrink-0">
-                            <button type="button" data-mk-edit-camp="${c.id}" class="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-xs font-bold">${say('Éditer', 'Edit')}</button>
-                            <button type="button" data-mk-del-camp="${c.id}" class="px-2 py-1 rounded-lg bg-red-50 hover:bg-red-100 text-red-700 text-xs font-bold">✕</button>
-                          </div>
-                        </div>
-                        ${c.message ? `<p class="text-xs text-slate-600 whitespace-pre-line">${escapeHtml(c.message)}</p>` : ''}
-                        ${c.starts_at || c.ends_at ? `<div class="text-[11px] text-slate-400 font-semibold">${escapeHtml(c.starts_at || '…')} → ${escapeHtml(c.ends_at || '…')}</div>` : ''}
-                      </article>
-                    `).join('')}
-                  </div>
-                ` : `<p class="text-xs text-slate-500">${say('Créez votre première campagne pour planifier vos promotions et posts.', 'Create your first campaign to plan promotions and social posts.')}</p>`}
+              <section class="bg-white rounded-2xl border border-slate-200 p-5 flex flex-col items-center text-center space-y-3">
+                <h3 class="text-sm font-black text-slate-900 self-start">📱 ${say('QR Code Tracké (imprimable)', 'Tracked Printable QR Flyer')}</h3>
+                <div class="w-full max-w-xs rounded-2xl border-2 border-slate-900 p-5 space-y-2">
+                  <div class="text-lg font-black">${escapeHtml(store.name)}</div>
+                  <div class="text-xs text-slate-500">${escapeHtml(say('Scannez pour commander en ligne', 'Scan to order online'))}</div>
+                  <div class="w-44 h-44 mx-auto">${qrSvg}</div>
+                  <div class="text-[10px] font-mono text-slate-600 break-all">${escapeHtml(utmBuilder.source)} · ${escapeHtml(utmBuilder.campaign)}</div>
+                </div>
+                <button type="button" id="mk-print-qr" class="px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-extrabold">🖨️ ${say('Imprimer l’affiche', 'Print flyer')}</button>
               </section>
             </div>
           ` : `
-            <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
-              <section class="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 space-y-3">
-                <h3 class="text-sm font-black text-slate-900">✍️ ${say('Textes prêts à publier', 'Ready-to-post copy')}</h3>
-                <div class="flex flex-wrap gap-1.5">
-                  ${templates.map((tpl, i) => `
-                    <button type="button" data-mk-copy-tpl="${i}" class="px-2.5 py-1.5 rounded-lg text-xs font-bold ${i === copyTemplateIdx ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'}">${escapeHtml(tpl.label)}</button>
-                  `).join('')}
-                </div>
-                <textarea id="mk-copy-box" rows="5" class="w-full rounded-xl border border-slate-300 p-3 text-sm text-slate-800">${escapeHtml(activeCopy.text)}</textarea>
-                <div class="flex flex-wrap gap-2">
-                  <button type="button" id="mk-copy-post" class="px-4 py-2 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-extrabold">📋 ${say('Copier le texte', 'Copy text')}</button>
-                  <a target="_blank" rel="noopener noreferrer" href="https://wa.me/?text=${encodeURIComponent(activeCopy.text)}" class="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold">WhatsApp ↗</a>
-                  <a target="_blank" rel="noopener noreferrer" href="https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent(url)}" class="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-extrabold">Facebook ↗</a>
-                </div>
-              </section>
-
-              <section class="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 flex flex-col items-center text-center space-y-3">
-                <h3 class="text-sm font-black text-slate-900 self-start">📱 ${say('Affiche QR Code imprimable', 'Printable QR Code Flyer')}</h3>
-                <div id="mk-qr-preview" class="w-full max-w-xs rounded-2xl border-2 border-slate-900 bg-white p-5 space-y-2.5 shadow-sm">
-                  <div class="text-lg font-black text-slate-900">${escapeHtml(store.name)}</div>
-                  <div class="text-xs font-semibold text-slate-500">${say('Scannez pour voir la carte et commander', 'Scan to browse the menu & order')}</div>
-                  <div class="w-44 h-44 mx-auto bg-white p-1">${qrSvg}</div>
-                  <div class="text-[11px] font-mono font-bold text-slate-700 break-all">${escapeHtml(url)}</div>
-                </div>
-                <div class="flex flex-wrap gap-2 justify-center">
-                  <button type="button" id="mk-print-qr" class="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-extrabold">🖨️ ${say('Imprimer l’affiche', 'Print flyer')}</button>
-                  <button type="button" id="mk-copy-link" class="px-4 py-2 rounded-xl border border-slate-300 hover:bg-slate-50 text-xs font-bold">${say('Copier l’URL', 'Copy URL')}</button>
-                </div>
-              </section>
-            </div>
+            <section class="bg-white rounded-2xl border border-slate-200 p-5 max-w-2xl space-y-3">
+              <h3 class="text-sm font-black text-slate-900">📡 ${say('Pixels publicitaires & Google Analytics', 'Ad Pixels & Google Analytics')}</h3>
+              <p class="text-xs text-slate-500">${say('Connectez vos outils sans coder. Seuls les identifiants validés sont injectés sur le site public.', 'Zero-code integrations. Only strictly validated IDs are injected on your live storefront.')}</p>
+              <label class="block text-xs font-bold text-slate-700">Google Analytics 4 Measurement ID<input id="mk-px-ga4" value="${escapeHtml(pixelCfg.ga4)}" placeholder="G-XXXXXXXXXX" class="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm font-mono"></label>
+              <label class="block text-xs font-bold text-slate-700">Meta (Facebook / Instagram) Pixel ID<input id="mk-px-meta" value="${escapeHtml(pixelCfg.meta)}" placeholder="123456789012345" class="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm font-mono"></label>
+              <label class="block text-xs font-bold text-slate-700">TikTok Pixel ID<input id="mk-px-tt" value="${escapeHtml(pixelCfg.tiktok)}" placeholder="C1234567890ABC" class="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm font-mono"></label>
+              <button type="button" id="mk-save-pixels" class="px-5 py-2.5 rounded-xl bg-teal-700 text-white text-xs font-extrabold">${say('💾 Enregistrer les pixels', '💾 Save tracking pixels')}</button>
+            </section>
           `}
         </div>
       </div>
     `;
   }
 
-  function printQrFlyer() {
-    const url = siteUrl();
-    let qrSvg = '';
-    try { qrSvg = makeQrSvg(url); } catch { return; }
-    const win = window.open('', '_blank', 'width=640,height=820');
-    if (!win) return;
-    win.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>${escapeHtml(store.name)} QR</title>
-      <style>body{font-family:system-ui,sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;background:#fff}
-      .card{border:6px solid #0f172a;border-radius:28px;padding:44px;text-align:center;max-width:420px}
-      h1{font-size:36px;margin:0 0 10px}p{font-size:18px;color:#475569;margin:0 0 24px}
-      .qr svg{width:280px;height:280px;display:block;margin:0 auto}.url{margin-top:20px;font-family:monospace;font-size:15px;font-weight:700;word-break:break-all}</style></head>
-      <body><div class="card"><h1>${escapeHtml(store.name)}</h1><p>${escapeHtml(say('Scannez pour voir notre carte et commander en ligne !', 'Scan to view our menu and order online!'))}</p>
-      <div class="qr">${qrSvg}</div><div class="url">${escapeHtml(url)}</div></div><script>setTimeout(()=>window.print(),250);</script></body></html>`);
-    win.document.close();
+  function exportCsv() {
+    const rows = [['Name', 'Email', 'Phone', 'Source', 'Joined']];
+    for (const sub of suite.subscribers || []) {
+      rows.push([sub.name || '', sub.email || '', sub.phone || '', sub.source || '', sub.created_at || '']);
+    }
+    const csv = rows.map(r => r.map(v => `"${String(v).replaceAll('"', '""')}"`).join(',')).join('\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `${store.slug || 'store'}-subscribers.csv`;
+    a.click();
   }
 
   function bind(container, rerender) {
     if (!loaded) load(rerender);
-    container.querySelectorAll('[data-mk-section]').forEach(btn => {
-      btn.onclick = () => {
-        section = btn.dataset.mkSection;
-        statusMsg = null;
-        rerender();
-      };
-    });
-    container.querySelector('#mk-refresh')?.addEventListener('click', () => {
-      statusMsg = null;
-      load(rerender);
-    });
-    container.querySelector('#mk-open-design')?.addEventListener('click', () => onOpenSiteAdmin?.('design'));
+    container.querySelectorAll('[data-mk-section]').forEach(b => b.onclick = () => { section = b.dataset.mkSection; statusMsg = null; rerender(); });
+    container.querySelectorAll('[data-mk-jump]').forEach(b => b.onclick = () => { section = b.dataset.mkJump; statusMsg = null; rerender(); });
+    container.querySelector('#mk-days')?.addEventListener('change', e => { days = Number(e.target.value) || 30; load(rerender); });
+    container.querySelector('#mk-refresh')?.addEventListener('click', () => load(rerender));
+    container.querySelector('#mk-open-design')?.addEventListener('click', () => onOpenSiteAdmin?.('customizer'));
+    container.querySelector('#mk-sub-search')?.addEventListener('input', e => { subFilter = e.target.value; rerender(); });
+    container.querySelector('#mk-export-csv')?.addEventListener('click', exportCsv);
 
-    // Banner save
+    // Banner
     container.querySelector('#mk-banner-active')?.addEventListener('change', e => { bannerActive = e.target.checked; });
     container.querySelector('#mk-banner-text')?.addEventListener('input', e => { bannerText = e.target.value; });
     container.querySelector('#mk-save-banner')?.addEventListener('click', async () => {
-      if (busy) return;
-      if (demo) {
-        statusMsg = { type: 'ok', text: say('Bandeau simulé en mode démo.', 'Banner updated in demo mode.') };
-        rerender(); return;
-      }
-      busy = true; rerender();
-      try {
-        const { data: res, error } = await supabase.rpc('restaurant_owner_update_site', {
-          p_store_id: store.id,
-          p_updates: { announcement_bar: bannerText.trim() || null, announcement_active: bannerActive },
-        });
-        if (error) throw error;
-        Object.assign(store, res || { announcement_bar: bannerText.trim() || null, announcement_active: bannerActive });
-        onStoreUpdated?.(store);
-        statusMsg = { type: 'ok', text: say('Bandeau mis à jour !', 'Banner updated!') };
-      } catch (e) {
-        statusMsg = { type: 'err', text: e?.message || say('Erreur.', 'Failed.') };
-      } finally { busy = false; rerender(); }
+      if (demo) { statusMsg = { type: 'ok', text: 'Updated (demo)' }; rerender(); return; }
+      const { error } = await supabase.rpc('restaurant_owner_update_site', { p_store_id: store.id, p_updates: { announcement_bar: bannerText.trim() || null, announcement_active: bannerActive } });
+      statusMsg = error ? { type: 'err', text: error.message } : { type: 'ok', text: say('Bandeau mis à jour !', 'Banner updated!') };
+      if (!error) { store.announcement_bar = bannerText.trim() || null; store.announcement_active = bannerActive; onStoreUpdated?.(store); }
+      rerender();
     });
 
-    // Promos / discounts
+    // Popup
+    container.querySelector('#mk-pop-enabled')?.addEventListener('change', e => { popupCfg.enabled = e.target.checked; });
+    container.querySelector('#mk-pop-title')?.addEventListener('input', e => { popupCfg.title = e.target.value; });
+    container.querySelector('#mk-pop-sub')?.addEventListener('input', e => { popupCfg.subtitle = e.target.value; });
+    container.querySelector('#mk-pop-code')?.addEventListener('input', e => { popupCfg.promo_code = e.target.value; });
+    container.querySelector('#mk-pop-delay')?.addEventListener('input', e => { popupCfg.delay_seconds = Number(e.target.value); });
+    container.querySelector('#mk-save-popup')?.addEventListener('click', () => saveMarketingConfig(rerender, say('Popup enregistré !', 'Welcome popup saved!')));
+
+    // Pixels
+    container.querySelector('#mk-px-ga4')?.addEventListener('input', e => { pixelCfg.ga4 = e.target.value; });
+    container.querySelector('#mk-px-meta')?.addEventListener('input', e => { pixelCfg.meta = e.target.value; });
+    container.querySelector('#mk-px-tt')?.addEventListener('input', e => { pixelCfg.tiktok = e.target.value; });
+    container.querySelector('#mk-save-pixels')?.addEventListener('click', () => saveMarketingConfig(rerender, say('Pixels enregistrés !', 'Tracking pixels saved!')));
+
+    // Discounts
     container.querySelector('#mk-promo-name')?.addEventListener('input', e => { promoForm.name = e.target.value; });
     container.querySelector('#mk-promo-type')?.addEventListener('change', e => { promoForm.discount_type = e.target.value; });
     container.querySelector('#mk-promo-val')?.addEventListener('input', e => { promoForm.value = e.target.value; });
     container.querySelector('#mk-add-promo')?.addEventListener('click', async () => {
-      if (busy) return;
-      const name = promoForm.name.trim();
-      const val = Number(promoForm.value);
-      if (!name || !Number.isFinite(val) || val <= 0) {
-        statusMsg = { type: 'err', text: say('Indiquez un nom et une valeur positive.', 'Enter a name and positive value.') };
-        rerender(); return;
-      }
-      if (demo) {
-        data.discounts.unshift({ id: crypto.randomUUID(), name, discount_type: promoForm.discount_type, value: val, is_active: true });
-        promoForm.name = '';
-        statusMsg = { type: 'ok', text: say('Remise ajoutée (démo).', 'Discount added (demo).') };
-        rerender(); return;
-      }
-      busy = true; rerender();
-      try {
-        const { error } = await supabase.from('restaurant_discounts').insert({
-          store_id: store.id, name, discount_type: promoForm.discount_type, value: val, is_active: true,
-        });
-        if (error) throw error;
-        promoForm.name = '';
-        await onDiscountsChanged?.();
-        await load(rerender);
-        statusMsg = { type: 'ok', text: say('Remise créée et active sur la caisse !', 'Discount created and live on POS!') };
-      } catch (e) {
-        statusMsg = { type: 'err', text: e?.message || say('Erreur.', 'Failed.') };
-      } finally { busy = false; rerender(); }
+      if (busy || demo || !promoForm.name.trim()) return;
+      const { error } = await supabase.from('restaurant_discounts').insert({ store_id: store.id, name: promoForm.name.trim(), discount_type: promoForm.discount_type, value: Number(promoForm.value), is_active: true });
+      if (error) { statusMsg = { type: 'err', text: error.message }; rerender(); return; }
+      promoForm.name = '';
+      await onDiscountsChanged?.();
+      await load(rerender);
     });
-
-    container.querySelectorAll('[data-mk-toggle-promo]').forEach(btn => {
-      btn.onclick = async () => {
-        if (busy || demo) return;
-        const id = btn.dataset.mkTogglePromo;
-        const nextActive = btn.dataset.active !== '1';
-        busy = true; rerender();
-        try {
-          const { error } = await supabase.from('restaurant_discounts').update({ is_active: nextActive }).eq('id', id).eq('store_id', store.id);
-          if (error) throw error;
-          await onDiscountsChanged?.();
-          await load(rerender);
-        } catch (e) {
-          statusMsg = { type: 'err', text: e?.message || say('Erreur.', 'Failed.') };
-        } finally { busy = false; rerender(); }
-      };
+    container.querySelectorAll('[data-mk-toggle-promo]').forEach(b => b.onclick = async () => {
+      if (demo) return;
+      await supabase.from('restaurant_discounts').update({ is_active: b.dataset.active !== '1' }).eq('id', b.dataset.mkTogglePromo).eq('store_id', store.id);
+      await onDiscountsChanged?.(); await load(rerender);
     });
-
-    container.querySelectorAll('[data-mk-del-promo]').forEach(btn => {
-      btn.onclick = async () => {
-        if (busy || demo) return;
-        const id = btn.dataset.mkDelPromo;
-        if (!confirm(say('Supprimer cette remise ?', 'Delete this discount?'))) return;
-        busy = true; rerender();
-        try {
-          const { error } = await supabase.from('restaurant_discounts').delete().eq('id', id).eq('store_id', store.id);
-          if (error) throw error;
-          await onDiscountsChanged?.();
-          await load(rerender);
-        } catch (e) {
-          statusMsg = { type: 'err', text: e?.message || say('Erreur.', 'Failed.') };
-        } finally { busy = false; rerender(); }
-      };
+    container.querySelectorAll('[data-mk-del-promo]').forEach(b => b.onclick = async () => {
+      if (demo || !confirm('Delete?')) return;
+      await supabase.from('restaurant_discounts').delete().eq('id', b.dataset.mkDelPromo).eq('store_id', store.id);
+      await onDiscountsChanged?.(); await load(rerender);
     });
 
     // Campaigns
     container.querySelector('#mk-save-camp')?.addEventListener('click', async () => {
-      if (busy) return;
       const payload = {
         id: editingCampaign?.id || null,
         title: container.querySelector('#mk-camp-title')?.value.trim() || '',
@@ -539,85 +513,32 @@ export function createMarketingPortal({
         status: container.querySelector('#mk-camp-status')?.value || 'active',
         promo_code: container.querySelector('#mk-camp-code')?.value.trim() || null,
         message: container.querySelector('#mk-camp-msg')?.value || '',
-        starts_at: container.querySelector('#mk-camp-start')?.value || null,
-        ends_at: container.querySelector('#mk-camp-end')?.value || null,
       };
-      if (!payload.title) {
-        statusMsg = { type: 'err', text: say('Le titre est obligatoire.', 'Title is required.') };
-        rerender(); return;
-      }
-      if (demo) {
-        data.campaigns.unshift({ ...payload, id: crypto.randomUUID() });
-        editingCampaign = null;
-        statusMsg = { type: 'ok', text: say('Campagne ajoutée (démo).', 'Campaign saved (demo).') };
-        rerender(); return;
-      }
-      busy = true; rerender();
-      try {
-        const { error } = await supabase.rpc('restaurant_owner_save_campaign', {
-          p_store_id: store.id,
-          p_campaign: payload,
-        });
-        if (error) throw error;
-        editingCampaign = null;
-        await load(rerender);
-        statusMsg = { type: 'ok', text: say('Campagne enregistrée !', 'Campaign saved!') };
-      } catch (e) {
-        statusMsg = { type: 'err', text: e?.message || say('Erreur.', 'Failed.') };
-      } finally { busy = false; rerender(); }
+      if (!payload.title || demo) return;
+      const { error } = await supabase.rpc('restaurant_owner_save_campaign', { p_store_id: store.id, p_campaign: payload });
+      if (!error) { editingCampaign = null; await load(rerender); }
     });
-    container.querySelector('#mk-cancel-camp')?.addEventListener('click', () => {
-      editingCampaign = null; rerender();
-    });
-    container.querySelectorAll('[data-mk-edit-camp]').forEach(btn => {
-      btn.onclick = () => {
-        editingCampaign = (data.campaigns || []).find(c => c.id === btn.dataset.mkEditCamp) || null;
-        rerender();
-      };
-    });
-    container.querySelectorAll('[data-mk-del-camp]').forEach(btn => {
-      btn.onclick = async () => {
-        if (busy) return;
-        const id = btn.dataset.mkDelCamp;
-        if (!confirm(say('Supprimer cette campagne ?', 'Delete this campaign?'))) return;
-        if (demo) {
-          data.campaigns = data.campaigns.filter(c => c.id !== id);
-          rerender(); return;
-        }
-        busy = true; rerender();
-        try {
-          const { error } = await supabase.rpc('restaurant_owner_delete_campaign', {
-            p_store_id: store.id, p_campaign_id: id,
-          });
-          if (error) throw error;
-          if (editingCampaign?.id === id) editingCampaign = null;
-          await load(rerender);
-        } catch (e) {
-          statusMsg = { type: 'err', text: e?.message || say('Erreur.', 'Failed.') };
-        } finally { busy = false; rerender(); }
-      };
+    container.querySelectorAll('[data-mk-edit-camp]').forEach(b => b.onclick = () => { editingCampaign = (data.campaigns || []).find(c => c.id === b.dataset.mkEditCamp); rerender(); });
+    container.querySelectorAll('[data-mk-del-camp]').forEach(b => b.onclick = async () => {
+      if (demo || !confirm('Delete?')) return;
+      await supabase.rpc('restaurant_owner_delete_campaign', { p_store_id: store.id, p_campaign_id: b.dataset.mkDelCamp });
+      await load(rerender);
     });
 
-    // Share & QR
-    container.querySelectorAll('[data-mk-copy-tpl]').forEach(btn => {
-      btn.onclick = () => { copyTemplateIdx = Number(btn.dataset.mkCopyTpl); rerender(); };
+    // UTM & QR
+    container.querySelector('#mk-utm-source')?.addEventListener('change', e => { utmBuilder.source = e.target.value; rerender(); });
+    container.querySelector('#mk-utm-camp')?.addEventListener('input', e => { utmBuilder.campaign = e.target.value; });
+    container.querySelector('#mk-utm-promo')?.addEventListener('input', e => { utmBuilder.promo = e.target.value; });
+    container.querySelector('#mk-copy-utm')?.addEventListener('click', async () => { try { await navigator.clipboard.writeText(trackedUrl()); statusMsg = { type: 'ok', text: say('Lien UTM copié !', 'UTM link copied!') }; rerender(); } catch {} });
+    container.querySelectorAll('[data-mk-copy-tpl]').forEach(b => b.onclick = () => { copyTemplateIdx = Number(b.dataset.mkCopyTpl); rerender(); });
+    container.querySelector('#mk-copy-post')?.addEventListener('click', async () => { try { await navigator.clipboard.writeText(container.querySelector('#mk-copy-box').value); statusMsg = { type: 'ok', text: say('Copié !', 'Copied!') }; rerender(); } catch {} });
+    container.querySelector('#mk-print-qr')?.addEventListener('click', () => {
+      const w = window.open('', '_blank', 'width=640,height=820');
+      if (!w) return;
+      const qr = makeQrSvg(trackedUrl());
+      w.document.write(`<!doctype html><html><head><meta charset="utf-8"><style>body{font-family:system-ui,sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0}.c{border:6px solid #0f172a;border-radius:28px;padding:44px;text-align:center}svg{width:280px;height:280px}</style></head><body><div class="c"><h1>${escapeHtml(store.name)}</h1><p>${escapeHtml(say('Scannez pour commander !', 'Scan to order!'))}</p>${qr}<p><code>${escapeHtml(utmBuilder.source)} · ${escapeHtml(utmBuilder.campaign)}</code></p></div><script>setTimeout(()=>window.print(),250);</script></body></html>`);
+      w.document.close();
     });
-    container.querySelector('#mk-copy-post')?.addEventListener('click', async () => {
-      const text = container.querySelector('#mk-copy-box')?.value || '';
-      try {
-        await navigator.clipboard.writeText(text);
-        statusMsg = { type: 'ok', text: say('Texte copié !', 'Post text copied!') };
-        rerender();
-      } catch {}
-    });
-    container.querySelector('#mk-copy-link')?.addEventListener('click', async () => {
-      try {
-        await navigator.clipboard.writeText(siteUrl());
-        statusMsg = { type: 'ok', text: say('Lien copié !', 'Link copied!') };
-        rerender();
-      } catch {}
-    });
-    container.querySelector('#mk-print-qr')?.addEventListener('click', printQrFlyer);
   }
 
   return {

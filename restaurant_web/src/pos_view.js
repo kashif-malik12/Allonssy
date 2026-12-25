@@ -3,8 +3,8 @@ import { byCatalogName, catalogEntriesByName } from './catalog_sort.js';
 
 import { playOrderAlert, playSuccessChime } from './sound.js';
 import { t, getLang, setLang, renderLangSwitch } from './i18n.js';
-import { createSiteAdmin } from './site_admin.js?v=admin1';
-import { createMarketingPortal } from './marketing_portal.js?v=admin1';
+import { createSiteAdmin } from './site_admin.js?v=shopify1';
+import { createMarketingPortal } from './marketing_portal.js?v=shopify1';
 
 export function renderPosView(container, store, categories, items, supabase, demo=false, options={}) {
   let currentLang = getLang();

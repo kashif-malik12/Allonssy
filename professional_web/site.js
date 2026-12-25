@@ -40,7 +40,7 @@ function portfolio(photos=[],name){
 }
 function show(data){
  const a=Object.hasOwn(themes,data.category)?themes[data.category]:['Professionnel','Professional','#185e53','#dcece3','','Appeler','Call',themes.b2b_industry[7]];
- const designMap={1:'editorial',2:'modern',3:'botanical',4:'studio'};
+ const designMap={1:'editorial',2:'modern',3:'botanical',4:'studio',5:'luxe',6:'ocean'};
  document.documentElement.dataset.design=designMap[Number(data.template_id)]||'editorial';
  const customAccent=/^#[0-9a-fA-F]{6}$/.test(String(data.accent_color||'').trim())?String(data.accent_color).trim():'';
  document.documentElement.style.setProperty('--accent',customAccent||a[2]);
@@ -148,7 +148,7 @@ async function startDemo(){
 try{
  const {client}=await import('./client.js?v=1');api=client;
  const isAdmin=/\/admin\/?$/.test(url.pathname);
- if(isAdmin&&!demo){const {mountProAdmin}=await import('./admin.js?v=1');await mountProAdmin({root,api,slug,en,t,escape});}
+ if(isAdmin&&!demo){const {mountProAdmin}=await import('./admin.js?v=shopify1');await mountProAdmin({root,api,slug,en,t,escape});}
  else if(demo)await startDemo();
  else await load(null,incoming||sessionStorage.getItem('pro-pass'));
 }catch{gate(t('Actualisez la page.','Refresh to try again.'));}

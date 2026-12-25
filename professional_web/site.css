@@ -131,3 +131,9 @@ html[data-design="studio"] input,html[data-design="studio"] textarea,html[data-d
 .pa-camp-list{margin-top:16px;display:grid;gap:10px}
 .pa-camp{display:flex;justify-content:space-between;align-items:flex-start;gap:10px;border:1px solid #e2e8f0;border-radius:12px;padding:12px}
 .pa-camp p{font-size:13px;color:#475569;margin:4px 0 0}
+
+html[data-design="luxe"] body{--paper:#faf8f4;--ink:#1a1613;background:#faf8f4;color:#1a1613}
+html[data-design="luxe"] article{border:1px solid #1a161314;border-radius:6px}
+html[data-design="ocean"] body{--paper:#f4f9fc;--ink:#0c2334;background:#f4f9fc;color:#0c2334}
+html[data-design="ocean"] article{border:1px solid #0369a11a;border-radius:18px}
+html[data-design="ocean"] .cta{border-radius:999px}

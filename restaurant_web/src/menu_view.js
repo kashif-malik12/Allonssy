@@ -1,9 +1,10 @@
+import { mountStorefrontExtras, trackStoreEvent } from './storefront_enhancer.js?v=shopify1';
 import { tileState, mountTiles, variantTile } from './variant_tiles.js';
 import { catalogEntriesByName } from './catalog_sort.js';
 
 import { t, getLang, setLang } from './i18n.js';
 
-import { bindStorefrontCategories, renderStorefront } from './storefront.js?v=designs1';
+import { bindStorefrontCategories, renderStorefront } from './storefront.js?v=shopify1';
 
 export function renderMenuView(container, store, categories, items, supabase, demoCart=[]) {
   let currentLang = getLang();
@@ -944,8 +945,9 @@ export function renderMenuView(container, store, categories, items, supabase, de
   function draw(preferred){
   document.documentElement.lang = currentLang;
   container.innerHTML = renderStorefront(store, categories, items, currentLang, escapeHtml);
+  mountStorefrontExtras(container, store, supabase, currentLang);
   bindStorefrontCategories(container,preferred);
-  container.querySelector('#storefront-cart').addEventListener('click', () => {
+  container.querySelector('#storefront-cart').addEventListener('click', () => { trackStoreEvent(supabase, store, 'begin_checkout');
     if (activeOrder) {
       renderOrderTrackingModal();
       return;

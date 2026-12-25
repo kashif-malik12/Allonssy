@@ -1,3 +1,4 @@
+import { renderExtraSectionsHtml } from './storefront_enhancer.js?v=shopify1';
 import { byCatalogName } from './catalog_sort.js';
 function assetUrl(value) {
   try {
@@ -60,7 +61,8 @@ export function renderStorefront(store, categories, items, lang, escapeHtml) {
     </section>
   `).join('');
 
-  const designMap = { 1: 'classic', 2: 'noir', 3: 'fresh', 4: 'terracotta' };
+  const designMap = { 1: 'classic', 2: 'noir', 3: 'fresh', 4: 'terracotta', 5: 'luxe', 6: 'ocean' };
+  const extraSections = renderExtraSectionsHtml(store, items, lang, escapeHtml);
   const designKey = store._designKey || designMap[Number(store.website_template_id)] || 'classic';
   const accentOverride = /^#[0-9a-fA-F]{6}$/.test(String(store.accent_color || '').trim()) ? String(store.accent_color).trim() : '';
   const rootStyle = accentOverride ? ` style="--red: ${escapeHtml(accentOverride)};"` : '';
@@ -119,6 +121,7 @@ export function renderStorefront(store, categories, items, lang, escapeHtml) {
         ${address ? `<a href="#contact"><strong>${text('Nous trouver', 'Find us')}</strong><span>${escapeHtml(store.address || store.city)} <span aria-hidden="true">↗</span></span></a>` : ''}
       </div>
 
+      ${extraSections.beforeMenu}
       <section class="sf-shell sf-menu" id="menu" aria-labelledby="menu-title">
         <div class="sf-menu-heading"><h2 id="menu-title">${text('La carte', 'The menu')}</h2></div>
         ${catalog.length ? `
@@ -150,6 +153,7 @@ export function renderStorefront(store, categories, items, lang, escapeHtml) {
           </div>
         </div>
       </section>` : ''}
+    ${extraSections.afterMenu}
     </main>
     <footer><div class="sf-shell">${brand}</div></footer>
   </div>`;
