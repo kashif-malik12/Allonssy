@@ -20,12 +20,12 @@ The sources for this strategy are `web/accueil.html`, `web/plan.html`, `web/merc
 
 - **Android** (`com.allonssy.app`, Google Play; `version: 1.3.4+12` in `pubspec.yaml` — Play production rollout recorded `2026-12-25` in [DECISIONS.md](DECISIONS.md)).
 - **Web** (`https://app.allonssy.com`, `https://royalfood.allonssy.com`, `https://*.allonssy.com`, `https://pro-*.allonssy.com`).
-- **iOS** (prepared; `web/.well-known/apple-app-site-association` present).
+- **iOS** (`1.3.4+12` synced in `pubspec.yaml` + `RunnerTests` + `.github/workflows/ios_build.yml` macOS CI workflow; `GoogleService-Info.plist` & Apple signing required to publish to App Store Connect — `web/app_version.json` keeps `ios: 1.3.2+10` until uploaded).
 - **Access Model:** Supports **guest browsing** for public routes (`/feed`, `/search`, `/marketplace`, `/gigs`, `/restaurants`, `/businesses`, `/foods`, `/p/:id`, `/post/:id` and SEO aliases `/actu/`, `/bonplan/`, `/entraide/`) plus authenticated onboarding (`/complete-profile` → `/feed-setup`) and admin routes (`/adminlive`, `/admin/review`, gated by `profiles.is_admin = true`).
 - **Languages:** Bilingual **French (`fr`)** (default) and **English (`en`)** via `lib/core/localization/app_locale_controller.dart`, `app_localizations.dart`, and `browser_language*.dart`.
 - **Operating Entity:** Tradister SASU (France).
 
-The full Git repository lives on `home-web:/home/deploy/projects/allonssy` (`main`, `version: 1.3.4+12` as of `2026-12-25`), and `F:/Dev Projects/Allonssy/app` is a Flutter sparse checkout. Web portals gained Owner Website Admin, 4 switchable designs, and the Marketing Portal on `2026-12-25`. The public web tree and app stores have their own release histories.
+The full Git repository lives on `home-web:/home/deploy/projects/allonssy` (`main`, `version: 1.3.4+12` as of `2026-12-25`), and `F:/Dev Projects/Allonssy/app` is a Flutter sparse checkout. On `2026-12-25`, web portals gained the Shopify-style Theme Studio (6 presets, split-screen live preview, drag-and-drop section builder, draft/publish/revert), full Marketing Suite (conversion funnel, UTM attribution, VIP CRM + CSV, Resend email broadcasts, welcome popup, GA4/Meta/TikTok pixels), Checkout Promo Codes, Cart Upsells, Item Badges/Featured, Loyalty Stamp Cards, Auto Open-Now status, JSON-LD SEO, Extra Editable Pages, Custom Domain requests, and Google/Meta Product Feed CSV export. The public web tree and app stores have their own release histories.
 
 ## Maintenance backlog recorded on 2026-12-21
 

@@ -45,3 +45,16 @@ Compared the neighbourhood landing page, three-phase marketing plan, Flutter rou
   - Added `MyWebsitesScreen` hub (`Profile Settings → My websites & marketing`) and 4-design/tagline/banner controls in `ProfessionalSiteEditor`.
   - Built & deployed Flutter Web `1.3.4+12` to `https://app.allonssy.com` (`version.json` & `app_version.json`).
   - Built signed Android release bundle (`app-release.aab`, `150.4 MB`) and released `1.3.4` (`versionCode=12`, FR/EN notes) to Google Play Console `production` track (commit `08692462056058317259`). Updated `app_version.json` `android` and `web` entries to `1.3.4` (`12`); `ios` remains `1.3.2` (`10`) until an iOS build is uploaded.
+
+## 2026-12-25 | Shopify-Style Theme Studio, Commerce Growth Suite, Docs & iOS Parity
+
+- **Theme Studio & Marketing Suite (`efd5d11`):**
+  - Applied `20261225191500_shopify_design_marketing.sql` (6 presets incl. `Minimal Luxe` & `Ocean Fresh`, `theme_settings`, `sections_config`, `draft_design`, `published_history`, `marketing_config`, `restaurant_subscribers`, `restaurant_analytics_events`, `restaurant_public_subscribe`, `restaurant_public_track`, `restaurant_owner_save_design`, `restaurant_owner_marketing_suite`).
+  - Deployed split-screen live Theme Studio (`site_admin.js`, `theme_defaults.js`), `storefront_enhancer.js`, upgraded `marketing_portal.js` (funnel, UTM, daily trend, CRM CSV, welcome popup, pixels), and `professional_web/admin.js`.
+- **Commerce Growth Suite (`246a35c`):**
+  - Applied `20261225193000_commerce_growth_suite.sql` (promo code rules + `restaurant_validate_promo` + `restaurant_pickup_submit_promo`, item badges/`is_featured`/`is_upsell`, `restaurant_loyalty_cards`, `restaurant_pages`, `restaurant_custom_domains`, `restaurant_email_broadcasts`, `unsubscribe_token`).
+  - Deployed checkout promo input (`?promo=` auto-fill), cart upsells, full funnel revenue tracking (`add_to_cart`, `begin_checkout`, `order_complete`), Google Review CTA, auto Open-Now status, JSON-LD `Restaurant` schema, HTML5 drag-and-drop sections, real items inside Theme Studio preview, Product Feed CSV export, and `growth_tools.js`.
+  - Installed `home-web` cron jobs for `scripts/dispatch_email_broadcasts.py` (`*/5 * * * *`) and `scripts/weekly_owner_digest.py` (`0 8 * * 1`), reading `RESEND_API_KEY` from env at runtime.
+- **Docs & iOS Parity:**
+  - Updated `AGENTS.md`, `PROJECT.md`, `DECISIONS.md` (`home-web`), `F:\Dev Projects\Allonssy\web\AGENTS.md`, and refreshed `Home-Web-Ops` snapshots. `NOTES.md` left untouched (read-only owner file).
+  - Synced `ios/Runner.xcodeproj/project.pbxproj` `RunnerTests` versions to `1.3.4` (`12`) and added `.github/workflows/ios_build.yml` (`macos-latest` manual build). `web/app_version.json` keeps `ios: 1.3.2+10` until an iOS binary is uploaded to App Store Connect.

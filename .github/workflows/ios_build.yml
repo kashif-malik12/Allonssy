@@ -1,0 +1,55 @@
+name: Build Allonssy iOS
+
+on:
+  workflow_dispatch:
+    inputs:
+      upload_testflight:
+        description: "Upload signed IPA to TestFlight (requires Apple secrets)"
+        type: boolean
+        default: false
+
+jobs:
+  build-ios:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Check required iOS config secrets
+        env:
+          IOS_ENV_DART: ${{ secrets.IOS_ENV_DART }}
+          IOS_GOOGLE_SERVICE_INFO_PLIST: ${{ secrets.IOS_GOOGLE_SERVICE_INFO_PLIST }}
+        run: |
+          if [ -z "$IOS_ENV_DART" ]; then
+            echo "::error::Missing secret IOS_ENV_DART (contents of lib/core/config/env.dart)"
+            exit 1
+          fi
+          printf '%s' "$IOS_ENV_DART" > lib/core/config/env.dart
+          if [ -n "$IOS_GOOGLE_SERVICE_INFO_PLIST" ]; then
+            printf '%s' "$IOS_GOOGLE_SERVICE_INFO_PLIST" | base64 --decode > ios/Runner/GoogleService-Info.plist
+          else
+            echo "::warning::IOS_GOOGLE_SERVICE_INFO_PLIST not set; Firebase iOS build requires it."
+          fi
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Build iOS release (no codesign)
+        if: ${{ !inputs.upload_testflight }}
+        run: |
+          flutter build ios --release --no-codesign
+          mkdir -p build/ios/ipa/Payload
+          cp -r build/ios/iphoneos/Runner.app build/ios/ipa/Payload/
+          cd build/ios/ipa && zip -r Allonssy-unsigned.ipa Payload
+
+      - name: Upload unsigned artifact
+        if: ${{ !inputs.upload_testflight }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: allonssy-ios-unsigned
+          path: build/ios/ipa/Allonssy-unsigned.ipa
+          retention-days: 14
