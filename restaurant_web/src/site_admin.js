@@ -1,3 +1,4 @@
+import { createGrowthPanels } from './growth_tools.js?v=growth1';
 // Shopify-style Advanced Website Design Builder & Theme Customizer.
 // Supports split-screen live preview (Desktop/Tablet/Mobile), reorderable homepage sections,
 // global design tokens (colors, fonts, radii, hero/header/button styles), draft/publish/revert,
@@ -29,6 +30,7 @@ const SECTION_LABELS = {
 
 export function createSiteAdmin({
   store,
+  items = [],
   supabase,
   getLang,
   escapeHtml,
@@ -39,7 +41,7 @@ export function createSiteAdmin({
   onOpenMarketing,
   onOpenPos,
 }) {
-  let mode = ['customizer', 'basics', 'hours', 'history'].includes(initialSection)
+  let mode = ['customizer', 'merch', 'pages', 'domains', 'basics', 'hours', 'history'].includes(initialSection)
     ? initialSection
     : initialSection === 'design' ? 'customizer' : 'customizer';
   let inspectorTab = 'sections'; // sections | style | presets
@@ -48,6 +50,7 @@ export function createSiteAdmin({
   let saving = false;
   let statusMsg = null;
   let draft = makeDraft(store);
+  const growth = createGrowthPanels({ store, items, supabase, getLang, escapeHtml, demo, onStoreUpdated });
 
   function makeDraft(s) {
     const resolved = resolveThemeSettings(s);
@@ -173,11 +176,7 @@ export function createSiteAdmin({
         return `<div style="padding:14px">
           <div style="margin-bottom:8px"><strong style="font-family:${fp.display};font-size:16px">${escapeHtml(sec.title || 'Best-sellers')}</strong><div style="font-size:10px;opacity:.7">${escapeHtml(sec.subtitle || '')}</div></div>
           <div style="display:grid;grid-template-columns:repeat(2,1fr);gap:8px">
-            ${[1, 2].map(n => `<div style="background:${escapeHtml(ts.surface)};border:1px solid ${escapeHtml(ts.ink)}18;border-radius:${rad};padding:10px">
-              <div style="height:48px;border-radius:calc(${rad} * .6);background:${escapeHtml(accent)}22;margin-bottom:6px"></div>
-              <div style="font-size:11px;font-weight:800">${say('Plat vedette', 'Featured dish')} #${n}</div>
-              <div style="font-size:10px;color:${escapeHtml(accent)};font-weight:700">12,90 €</div>
-            </div>`).join('')}
+            ${((items||[]).filter(i=>i.is_featured).length ? (items||[]).filter(i=>i.is_featured) : (items||[]).slice(0,2)).slice(0,4).map(it => `<div style="background:${escapeHtml(ts.surface)};border:1px solid ${escapeHtml(ts.ink)}18;border-radius:${rad};padding:10px">${it.image_url ? `<img src="${escapeHtml(it.image_url)}" style="width:100%;height:56px;object-fit:cover;border-radius:calc(${rad}*.6);margin-bottom:6px">` : `<div style="height:48px;border-radius:calc(${rad}*.6);background:${escapeHtml(accent)}22;margin-bottom:6px"></div>`}<div style="font-size:11px;font-weight:800">${escapeHtml(it.name)}</div><div style="font-size:10px;color:${escapeHtml(accent)};font-weight:700">${Number(it.price||0).toFixed(2)} €</div></div>`).join('')}
           </div>
         </div>`;
       }
@@ -344,7 +343,7 @@ export function createSiteAdmin({
     }
 
     return `
-      <div class="rounded-xl border ${isOpen ? 'border-teal-500 ring-1 ring-teal-500/20 bg-white' : 'border-slate-200 bg-white'} overflow-hidden">
+      <div draggable="true" data-sec-drag="${sec.id}" class="rounded-xl border ${isOpen ? 'border-teal-500 ring-1 ring-teal-500/20 bg-white' : 'border-slate-200 bg-white'} overflow-hidden cursor-grab">
         <div class="flex items-center gap-1.5 px-2.5 py-2">
           <button type="button" data-sec-expand="${sec.id}" class="flex-1 flex items-center gap-2 text-left min-w-0">
             <span class="text-sm shrink-0">${labelMeta[2]}</span>
@@ -383,6 +382,9 @@ export function createSiteAdmin({
                   ['customizer', say('Éditeur visuel', 'Theme Builder')],
                   ['basics', say('Infos & Médias', 'Basics & Media')],
                   ['hours', say('Horaires & Réseaux', 'Hours & Social')],
+                  ['merch', say('Badges & Upsells', 'Badges & Upsells')],
+                  ['pages', say('Pages', 'Pages')],
+                  ['domains', say('Domaine', 'Domain')],
                   ['history', `${say('Historique', 'History')} (${history.length})`],
                 ].map(([id, label]) => `
                   <button type="button" data-sa-mode="${id}" class="px-2.5 py-1.5 rounded-md text-xs font-bold transition ${mode === id ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'}">${label}</button>
@@ -571,7 +573,7 @@ export function createSiteAdmin({
                 <button type="button" id="sa-save-basics-btn" ${saving ? 'disabled' : ''} class="w-full py-2.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-extrabold">${say('💾 Enregistrer les infos', '💾 Save basic info')}</button>
               </section>
             </div>
-          ` : mode === 'hours' ? `
+          ` : mode === 'merch' ? growth.renderMerchandising() : mode === 'pages' ? growth.renderPages() : mode === 'domains' ? growth.renderDomains() : mode === 'hours' ? `
             <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
               <section class="bg-white rounded-2xl border border-slate-200 p-5 space-y-2">
                 <h3 class="text-sm font-black uppercase text-slate-900 mb-2">${say('Horaires', 'Opening hours')}</h3>
@@ -696,7 +698,27 @@ export function createSiteAdmin({
   }
 
   function bind(container, rerender) {
-    if (mode === 'customizer') refreshPreview(container);
+    if (mode === 'customizer') {
+      refreshPreview(container);
+      let draggedId = null;
+      container.querySelectorAll('[data-sec-drag]').forEach(el => {
+        el.ondragstart = () => { draggedId = el.dataset.secDrag; };
+        el.ondragover = e => e.preventDefault();
+        el.ondrop = e => {
+          e.preventDefault();
+          const targetId = el.dataset.secDrag;
+          if (!draggedId || draggedId === targetId) return;
+          const from = draft.sections_config.findIndex(x => x.id === draggedId);
+          const to = draft.sections_config.findIndex(x => x.id === targetId);
+          if (from < 0 || to < 0) return;
+          const [moved] = draft.sections_config.splice(from, 1);
+          draft.sections_config.splice(to, 0, moved);
+          draggedId = null; rerender();
+        };
+      });
+    } else if (mode === 'merch') growth.bindMerchandising(container, rerender);
+    else if (mode === 'pages') growth.bindPages(container, rerender);
+    else if (mode === 'domains') growth.bindDomains(container, rerender);
     container.querySelectorAll('[data-sa-mode]').forEach(b => b.onclick = () => { mode = b.dataset.saMode; statusMsg = null; rerender(); });
     container.querySelectorAll('[data-sa-itab]').forEach(b => b.onclick = () => { inspectorTab = b.dataset.saItab; rerender(); });
     container.querySelectorAll('[data-sa-vp]').forEach(b => b.onclick = () => { viewport = b.dataset.saVp; rerender(); });

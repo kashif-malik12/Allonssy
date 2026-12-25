@@ -1,3 +1,4 @@
+import { createGrowthPanels } from './growth_tools.js?v=growth1';
 // Shopify-grade Owner Marketing Suite:
 // Funnel analytics, UTM sources, daily SVG trend, VIP Subscribers CRM (+ CSV export),
 // Welcome Offer Popup builder, Pixels (GA4 / Meta / TikTok), Playbooks, Campaigns, UTM Builder & QR Flyer.
@@ -13,6 +14,7 @@ function makeQrSvg(url) {
 
 export function createMarketingPortal({
   store,
+  items = [],
   supabase,
   getLang,
   escapeHtml,
@@ -44,7 +46,7 @@ export function createMarketingPortal({
     subscribers: [],
   };
   let editingCampaign = null;
-  let promoForm = { name: '', discount_type: 'percentage', value: '10' };
+  let promoForm = { name: '', code: '', discount_type: 'percentage', value: '10', min_order: '0', max_uses: '', expires_at: '', first_order_only: false };
   let bannerText = store.announcement_bar || '';
   let bannerActive = Boolean(store.announcement_active);
   const mc = () => (store.marketing_config && typeof store.marketing_config === 'object' ? store.marketing_config : {});
@@ -62,6 +64,7 @@ export function createMarketingPortal({
   };
   let utmBuilder = { source: 'instagram', medium: 'social', campaign: 'weekend-offer', promo: '' };
   let copyTemplateIdx = 0;
+  const growth = createGrowthPanels({ store, items, supabase, getLang, escapeHtml, demo, onStoreUpdated });
 
   function say(fr, en) { return getLang() === 'en' ? en : fr; }
   function money(v) {
@@ -257,6 +260,8 @@ export function createMarketingPortal({
               ['promos', `🎁 ${say('Promos & Popup', 'Promos & Popup')}`],
               ['campaigns', `⚡ ${say('Playbooks & Campagnes', 'Playbooks & Campaigns')}`],
               ['utm', `🔗 ${say('Liens UTM & QR', 'UTM Links & QR')}`],
+              ['broadcasts', `✉️ ${say('E-mails VIP', 'Email Broadcasts')}`],
+              ['loyalty', `🎁 ${say('Fidélité & Avis', 'Loyalty & Reviews')}`],
               ['pixels', `📡 ${say('Pixels & GA4', 'Pixels & Tracking')}`],
             ].map(([id, label]) => `<button type="button" data-mk-section="${id}" class="px-3 py-2 rounded-lg text-xs font-extrabold transition ${section === id ? 'bg-teal-700 text-white shadow' : 'text-slate-600 hover:bg-slate-100'}">${label}</button>`).join('')}
           </div>
@@ -333,7 +338,14 @@ export function createMarketingPortal({
 
               <section class="bg-white rounded-2xl border border-slate-200 p-5 space-y-3">
                 <h3 class="text-sm font-black text-slate-900">🏷️ ${say('Remises POS synchronisées', 'POS-Synced Discounts')}</h3>
-                <input id="mk-promo-name" value="${escapeHtml(promoForm.name)}" placeholder="EX: WEEKEND10" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs">
+                <input id="mk-promo-name" value="${escapeHtml(promoForm.name)}" placeholder="${say('Nom (ex: Offre Week-end)', 'Name (e.g. Weekend Deal)')}" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs">
+                <div class="grid grid-cols-2 gap-1.5">
+                  <input id="mk-promo-code" value="${escapeHtml(promoForm.code)}" placeholder="CODE: WEEK10" class="rounded-xl border border-slate-300 px-2.5 py-1.5 text-xs uppercase font-mono">
+                  <input id="mk-promo-min" type="number" min="0" step="1" value="${escapeHtml(promoForm.min_order)}" placeholder="${say('Min €', 'Min €')}" class="rounded-xl border border-slate-300 px-2.5 py-1.5 text-xs">
+                  <input id="mk-promo-max" type="number" min="1" value="${escapeHtml(promoForm.max_uses)}" placeholder="${say('Max utilisations', 'Max uses')}" class="rounded-xl border border-slate-300 px-2.5 py-1.5 text-xs">
+                  <input id="mk-promo-exp" type="date" value="${escapeHtml(promoForm.expires_at)}" class="rounded-xl border border-slate-300 px-2 py-1.5 text-xs">
+                </div>
+                <label class="flex items-center gap-2 text-[11px] font-bold text-slate-600"><input type="checkbox" id="mk-promo-first" ${promoForm.first_order_only ? 'checked' : ''}> ${say('1re commande uniquement', 'First order only')}</label>
                 <div class="grid grid-cols-3 gap-1.5">
                   <select id="mk-promo-type" class="rounded-xl border border-slate-300 px-2 py-2 text-xs bg-white"><option value="percentage">%</option><option value="fixed">€</option></select>
                   <input id="mk-promo-val" type="number" step="0.5" value="${escapeHtml(promoForm.value)}" class="rounded-xl border border-slate-300 px-2 py-2 text-xs">
@@ -385,7 +397,7 @@ export function createMarketingPortal({
                 </section>
               </div>
             </div>
-          ` : section === 'utm' ? `
+          ` : section === 'broadcasts' ? growth.renderBroadcasts() : section === 'loyalty' ? growth.renderLoyalty() : section === 'utm' ? `
             <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
               <section class="bg-white rounded-2xl border border-slate-200 p-5 space-y-3">
                 <h3 class="text-sm font-black text-slate-900">🔗 ${say('Générateur de lien UTM & Messages', 'UTM Link & Social Copy Builder')}</h3>
@@ -448,6 +460,8 @@ export function createMarketingPortal({
 
   function bind(container, rerender) {
     if (!loaded) load(rerender);
+    if (section === 'broadcasts') growth.bindBroadcasts(container, rerender);
+    if (section === 'loyalty') growth.bindLoyalty(container, rerender);
     container.querySelectorAll('[data-mk-section]').forEach(b => b.onclick = () => { section = b.dataset.mkSection; statusMsg = null; rerender(); });
     container.querySelectorAll('[data-mk-jump]').forEach(b => b.onclick = () => { section = b.dataset.mkJump; statusMsg = null; rerender(); });
     container.querySelector('#mk-days')?.addEventListener('change', e => { days = Number(e.target.value) || 30; load(rerender); });
@@ -485,9 +499,14 @@ export function createMarketingPortal({
     container.querySelector('#mk-promo-name')?.addEventListener('input', e => { promoForm.name = e.target.value; });
     container.querySelector('#mk-promo-type')?.addEventListener('change', e => { promoForm.discount_type = e.target.value; });
     container.querySelector('#mk-promo-val')?.addEventListener('input', e => { promoForm.value = e.target.value; });
+    container.querySelector('#mk-promo-code')?.addEventListener('input', e => { promoForm.code = e.target.value; });
+    container.querySelector('#mk-promo-min')?.addEventListener('input', e => { promoForm.min_order = e.target.value; });
+    container.querySelector('#mk-promo-max')?.addEventListener('input', e => { promoForm.max_uses = e.target.value; });
+    container.querySelector('#mk-promo-exp')?.addEventListener('change', e => { promoForm.expires_at = e.target.value; });
+    container.querySelector('#mk-promo-first')?.addEventListener('change', e => { promoForm.first_order_only = e.target.checked; });
     container.querySelector('#mk-add-promo')?.addEventListener('click', async () => {
       if (busy || demo || !promoForm.name.trim()) return;
-      const { error } = await supabase.from('restaurant_discounts').insert({ store_id: store.id, name: promoForm.name.trim(), discount_type: promoForm.discount_type, value: Number(promoForm.value), is_active: true });
+      const { error } = await supabase.from('restaurant_discounts').insert({ store_id: store.id, name: promoForm.name.trim(), code: promoForm.code.trim().toUpperCase() || null, discount_type: promoForm.discount_type, value: Number(promoForm.value), min_order: Number(promoForm.min_order) || 0, max_uses: promoForm.max_uses ? Number(promoForm.max_uses) : null, expires_at: promoForm.expires_at || null, first_order_only: Boolean(promoForm.first_order_only), is_active: true });
       if (error) { statusMsg = { type: 'err', text: error.message }; rerender(); return; }
       promoForm.name = '';
       await onDiscountsChanged?.();

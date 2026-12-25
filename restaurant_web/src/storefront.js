@@ -1,4 +1,4 @@
-import { renderExtraSectionsHtml } from './storefront_enhancer.js?v=shopify1';
+import { renderExtraSectionsHtml, renderBadgeHtml } from './storefront_enhancer.js?v=growth1';
 import { byCatalogName } from './catalog_sort.js';
 function assetUrl(value) {
   try {
@@ -48,7 +48,7 @@ export function renderStorefront(store, categories, items, lang, escapeHtml) {
           return `<article class="sf-card">
             ${photo ? `<div class="sf-card-media"><img src="${photo}" alt="" loading="lazy" decoding="async"></div>` : ''}
             <div class="sf-card-body">
-              <h4>${escapeHtml(item.name)}</h4>
+              ${renderBadgeHtml(item.badge, escapeHtml)}<h4>${escapeHtml(item.name)}</h4>
               ${item.description ? `<p>${escapeHtml(item.description)}</p>` : ''}
               <div class="sf-card-action">
                 <span>${sizes.length > 1 ? text('Dès ', 'From ') : ''}<strong>${formatPrice.format(price)}</strong></span>

@@ -1,4 +1,4 @@
-import { mountStorefrontExtras, trackStoreEvent } from './storefront_enhancer.js?v=shopify1';
+import { mountStorefrontExtras, trackStoreEvent, getSavedUtm } from './storefront_enhancer.js?v=growth1';
 import { tileState, mountTiles, variantTile } from './variant_tiles.js';
 import { catalogEntriesByName } from './catalog_sort.js';
 
@@ -20,6 +20,9 @@ export function renderMenuView(container, store, categories, items, supabase, de
   let itemQty = 1;
   let isCartOpen = false;
   let activeOrder = null;
+  let appliedPromo = null;
+  let promoInputCode = getSavedUtm().promo || '';
+  let promoFeedback = '';
   let orderTrackingTimer = null;
   let isSubmitting = false;
   const pickupMinutes = Number(store.estimated_pickup_minutes);
@@ -672,6 +675,32 @@ export function renderMenuView(container, store, categories, items, supabase, de
               </select>
             </div>
 
+            <!-- Cart Upsells -->
+            ${(() => {
+              const inCart = new Set(cart.map(c => c.item_id));
+              const upsells = items.filter(i => i.is_upsell && !inCart.has(i.id)).slice(0, 3);
+              if (!upsells.length) return '';
+              return `<div class="space-y-2 pt-2 border-t border-slate-100">
+                <div class="text-xs font-extrabold text-slate-700">${currentLang === 'en' ? 'Complete your meal' : 'Complétez votre commande'}</div>
+                <div class="flex gap-2 overflow-x-auto pb-1">
+                  ${upsells.map(u => `<button type="button" data-upsell-id="${escapeHtml(u.id)}" class="shrink-0 flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-2.5 py-2 text-left hover:border-orange-400">
+                    ${u.image_url ? `<img src="${escapeHtml(u.image_url)}" class="w-9 h-9 rounded-lg object-cover">` : ''}
+                    <div><div class="text-[11px] font-bold text-slate-900 max-w-[110px] truncate">${escapeHtml(u.name)}</div><div class="text-[10px] font-extrabold text-orange-600">+${Number(u.price || 0).toFixed(2)} €</div></div>
+                  </button>`).join('')}
+                </div>
+              </div>`;
+            })()}
+
+            <!-- Promo Code Input -->
+            ${!store.demo ? `<div class="pt-2 border-t border-slate-100 space-y-1.5">
+              <label class="block text-xs font-semibold text-slate-600">${currentLang === 'en' ? 'Promo code' : 'Code promo'}</label>
+              <div class="flex gap-2">
+                <input type="text" id="promo-code-input" value="${escapeHtml(promoInputCode)}" placeholder="WELCOME10" class="flex-1 px-3 py-2 rounded-xl border border-slate-200 text-xs font-bold uppercase">
+                <button type="button" id="apply-promo-btn" class="px-3.5 py-2 rounded-xl bg-slate-900 text-white text-xs font-bold">${currentLang === 'en' ? 'Apply' : 'Appliquer'}</button>
+              </div>
+              ${promoFeedback ? `<p class="text-[11px] font-bold ${appliedPromo ? 'text-emerald-700' : 'text-red-600'}">${escapeHtml(promoFeedback)}</p>` : ''}
+            </div>` : ''}
+
             <!-- Payment mode note -->
             <div class="p-3 bg-orange-50/70 border border-orange-100 rounded-xl text-xs text-orange-900 flex items-start space-x-2">
               <svg class="w-4 h-4 text-orange-600 mt-0.5 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
@@ -684,7 +713,7 @@ export function renderMenuView(container, store, categories, items, supabase, de
         <div class="p-4 border-t border-slate-100 bg-slate-50">
           <div class="flex justify-between items-center mb-3">
             <span class="text-sm font-semibold text-slate-600">Total à régler au retrait :</span>
-            <span class="text-xl font-extrabold text-slate-900">${total.toFixed(2)} €</span>
+            <span class="text-xl font-extrabold text-slate-900">${appliedPromo ? `${Math.max(0, total - Number(appliedPromo.discount_amount || 0)).toFixed(2)} € <span class="text-xs font-bold text-emerald-700">(-${Number(appliedPromo.discount_amount || 0).toFixed(2)} €)</span>` : `${total.toFixed(2)} €`}</span>
           </div>
 
           <button id="submit-order-btn" class="w-full bg-orange-600 hover:bg-orange-700 text-white font-bold py-3.5 px-4 rounded-xl shadow-lg shadow-orange-600/30 flex items-center justify-center space-x-2 transition-transform active:scale-[0.99]">
@@ -698,6 +727,32 @@ export function renderMenuView(container, store, categories, items, supabase, de
     document.body.appendChild(drawer);
 
     // Event bindings for drawer
+    drawer.querySelectorAll('[data-upsell-id]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const up = items.find(i => i.id === btn.dataset.upsellId);
+        if (!up) return;
+        const unit = Array.isArray(up.sizes) && up.sizes.length ? Number(up.sizes[0].price) : Number(up.price || 0);
+        cart.push({ item_id: up.id, name: up.name, size: null, secondary_choice: null, base_sauce: null, extras: [], note: '', quantity: 1, unit_price: unit });
+        trackStoreEvent(supabase, store, 'add_to_cart', unit);
+        saveCart();
+      });
+    });
+    drawer.querySelector('#promo-code-input')?.addEventListener('input', e => { promoInputCode = e.target.value; });
+    drawer.querySelector('#apply-promo-btn')?.addEventListener('click', async () => {
+      const code = promoInputCode.trim().toUpperCase();
+      if (!code) { appliedPromo = null; promoFeedback = ''; renderCartDrawer(); return; }
+      const phone = drawer.querySelector('#cust-phone-input')?.value?.trim() || null;
+      const { data: res } = await supabase.rpc('restaurant_validate_promo', { p_store_id: store.id, p_code: code, p_subtotal: total, p_phone: phone });
+      if (res?.valid) {
+        appliedPromo = res;
+        promoFeedback = (currentLang === 'en' ? 'Applied! -' : 'Appliqué ! -') + Number(res.discount_amount).toFixed(2) + ' €';
+      } else {
+        appliedPromo = null;
+        promoFeedback = currentLang === 'en' ? 'Invalid or ineligible promo code.' : 'Code invalide ou conditions non remplies.';
+      }
+      renderCartDrawer();
+    });
+
     drawer.querySelector('#close-cart-btn').addEventListener('click', () => {
       isCartOpen = false;
       renderCartDrawer();
@@ -783,8 +838,10 @@ export function renderMenuView(container, store, categories, items, supabase, de
         unit_price: line.unit_price,
         notes: line.notes
       }));
-      const { data: orderData, error } = await supabase.rpc('restaurant_pickup_submit', {
-        p_store_id: store.id, p_name: name, p_phone: phone, p_pickup: pickupTime, p_lines: lines
+      const submitFn = appliedPromo?.code ? 'restaurant_pickup_submit_promo' : 'restaurant_pickup_submit';
+      const { data: orderData, error } = await supabase.rpc(submitFn, {
+        p_store_id: store.id, p_name: name, p_phone: phone, p_pickup: pickupTime, p_lines: lines,
+        ...(appliedPromo?.code ? { p_promo_code: appliedPromo.code } : {})
       });
       if (error) throw error;
 
@@ -794,6 +851,9 @@ export function renderMenuView(container, store, categories, items, supabase, de
       saveCart();
       renderCartDrawer();
 
+      const finalVal = Number(orderData?.total_price ?? Math.max(0, total - Number(appliedPromo?.discount_amount || 0)));
+      trackStoreEvent(supabase, store, 'order_complete', finalVal);
+      appliedPromo = null; promoInputCode = ''; promoFeedback = '';
       activeOrder = { ...orderData, customer_name: name, customer_phone: phone, pickup_time: pickupTime };
       listenToOrder(orderData.id);
       renderOrderTrackingModal();
@@ -883,6 +943,11 @@ export function renderMenuView(container, store, categories, items, supabase, de
       });
     }
     const st = statusMap[activeOrder.status] || statusMap.received;
+    const revUrl = store.marketing_config?.reviews?.enabled && /^https?:\/\//.test(store.marketing_config?.reviews?.google_review_url || '')
+      ? store.marketing_config.reviews.google_review_url : null;
+    if (activeOrder.status === 'completed' && revUrl) {
+      st.desc += ` <a href="${escapeHtml(revUrl)}" target="_blank" rel="noopener noreferrer" class="underline font-bold text-teal-700">${currentLang === 'en' ? 'Rate us on Google ★' : 'Laissez-nous un avis Google ★'}</a>`;
+    }
 
     modal.innerHTML = `
       <div class="bg-white w-full max-w-md rounded-3xl overflow-hidden shadow-2xl p-6 text-center space-y-6">

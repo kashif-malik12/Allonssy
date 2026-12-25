@@ -1,7 +1,23 @@
 // Renders Shopify-style storefront sections, welcome promo popup, newsletter opt-in,
-// privacy-first UTM/funnel analytics tracking, and strictly validated marketing pixels.
+// loyalty stamp card lookup, extra pages, JSON-LD SEO schema, Open Now indicator,
+// 1-click unsubscribe handler, privacy-first UTM/funnel tracking, and validated pixels.
 
 import { FONT_PAIRS, RADIUS_MAP, resolveThemeSettings, resolveSections } from './theme_defaults.js?v=shopify1';
+
+const BADGE_LABELS = {
+  best_seller: ['★ Best-seller', '#fef3c7', '#92400e'],
+  new: ['NEW', '#dbeafe', '#1e40af'],
+  spicy: ['🌶️ Épicé', '#fee2e2', '#991b1b'],
+  veg: ['🌿 Végé', '#dcfce7', '#166534'],
+  halal: ['Halal', '#e0f2fe', '#075985'],
+  popular: ['🔥 Populaire', '#ffedd5', '#9a3412'],
+};
+
+export function renderBadgeHtml(badge, escapeHtml) {
+  const b = BADGE_LABELS[badge];
+  if (!b) return '';
+  return `<span class="sf-item-badge" style="background:${b[1]};color:${b[2]}">${escapeHtml(b[0])}</span>`;
+}
 
 function getSessionId() {
   try {
@@ -14,7 +30,7 @@ function getSessionId() {
   } catch { return null; }
 }
 
-function captureUtm() {
+export function getSavedUtm() {
   try {
     const q = new URLSearchParams(location.search);
     const utm = {
@@ -33,7 +49,7 @@ function captureUtm() {
 
 export function trackStoreEvent(supabase, store, eventType, value = null) {
   if (!supabase || !store?.id || store.demo) return;
-  const utm = captureUtm();
+  const utm = getSavedUtm();
   supabase.rpc('restaurant_public_track', {
     p_store_id: store.id,
     p_event: eventType,
@@ -44,6 +60,66 @@ export function trackStoreEvent(supabase, store, eventType, value = null) {
     p_promo: utm.promo || null,
     p_value: value,
   }).then(() => {}).catch(() => {});
+}
+
+export function injectSeoSchema(store) {
+  if (store.demo || document.getElementById('allonssy-jsonld')) return;
+  const schema = {
+    '@context': 'https://schema.org',
+    '@type': 'Restaurant',
+    name: store.name,
+    description: store.seo_description || store.description || undefined,
+    telephone: store.phone || undefined,
+    image: store.banner_url || store.logo_url || undefined,
+    url: store.slug ? `https://${store.slug}.allonssy.com/` : location.href,
+    address: store.address ? {
+      '@type': 'PostalAddress',
+      streetAddress: store.address,
+      addressLocality: store.city || undefined,
+      postalCode: store.postal_code || undefined,
+      addressCountry: 'FR',
+    } : undefined,
+    servesCuisine: 'Restaurant',
+    priceRange: '€€',
+  };
+  const script = document.createElement('script');
+  script.id = 'allonssy-jsonld';
+  script.type = 'application/ld+json';
+  script.textContent = JSON.stringify(schema);
+  document.head.appendChild(script);
+}
+
+export function getOpenNowStatus(openingHours, lang) {
+  if (!Array.isArray(openingHours) || openingHours.length !== 7) return null;
+  const en = lang === 'en';
+  try {
+    const now = new Date();
+    const parisParts = new Intl.DateTimeFormat('en-GB', {
+      timeZone: 'Europe/Paris', weekday: 'short', hour: '2-digit', minute: '2-digit', hour12: false,
+    }).formatToParts(now);
+    const wdMap = { Mon: 0, Tue: 1, Wed: 2, Thu: 3, Fri: 4, Sat: 5, Sun: 6 };
+    const dayIdx = wdMap[parisParts.find(p => p.type === 'weekday')?.value];
+    const hour = Number(parisParts.find(p => p.type === 'hour')?.value || 0);
+    const min = Number(parisParts.find(p => p.type === 'minute')?.value || 0);
+    if (dayIdx === undefined) return null;
+    const raw = String(openingHours[dayIdx] || '').trim();
+    if (!raw) return null;
+    if (/ferm|closed/i.test(raw)) return { open: false, label: en ? 'Closed today' : 'Fermé aujourd’hui' };
+    const curMin = hour * 60 + min;
+    const ranges = [...raw.matchAll(/(\d{1,2})[:h](\d{2})?\s*[-–—]\s*(\d{1,2})[:h](\d{2})?/gi)];
+    if (!ranges.length) return null;
+    for (const m of ranges) {
+      const start = Number(m[1]) * 60 + Number(m[2] || 0);
+      let end = Number(m[3]) * 60 + Number(m[4] || 0);
+      if (end <= start) end += 1440;
+      const check = curMin < start && end > 1440 ? curMin + 1440 : curMin;
+      if (check >= start && check < end) {
+        const closeStr = `${String(m[3]).padStart(2, '0')}:${String(m[4] || '00').padStart(2, '0')}`;
+        return { open: true, label: en ? `Open now · until ${closeStr}` : `Ouvert · jusqu’à ${closeStr}` };
+      }
+    }
+    return { open: false, label: en ? 'Closed now' : 'Fermé actuellement' };
+  } catch { return null; }
 }
 
 export function injectPixels(store) {
@@ -102,7 +178,8 @@ export function renderExtraSectionsHtml(store, items, lang, escapeHtml) {
   const text = (fr, e) => (en ? e : fr);
   const sections = resolveSections(store);
   const hasConfigured = Array.isArray(store.sections_config) && store.sections_config.length > 0;
-  if (!hasConfigured) return { beforeMenu: '', afterMenu: '' };
+  const featuredItems = items.filter(i => i.is_featured);
+  if (!hasConfigured && !featuredItems.length) return { beforeMenu: '', afterMenu: '' };
 
   const formatPrice = new Intl.NumberFormat(en ? 'en-IE' : 'fr-FR', { style: 'currency', currency: store.currency || 'EUR' });
   const menuIdx = sections.findIndex(s => s.type === 'menu');
@@ -110,22 +187,24 @@ export function renderExtraSectionsHtml(store, items, lang, escapeHtml) {
   const after = [];
 
   sections.forEach((sec, idx) => {
-    if (sec.enabled === false || ['hero', 'menu', 'contact'].includes(sec.type)) return;
+    const forceFeatured = sec.type === 'featured' && featuredItems.length > 0 && !hasConfigured;
+    if ((!forceFeatured && sec.enabled === false) || ['hero', 'menu', 'contact'].includes(sec.type)) return;
     let html = '';
     if (sec.type === 'trust_bar' && Array.isArray(sec.items) && sec.items.length) {
       html = `<section class="sf-shell sf-trust-bar">${sec.items.map(it => `<div class="sf-trust-item"><span class="sf-trust-icon">${escapeHtml(it.icon || '✨')}</span><strong>${escapeHtml(it.title || '')}</strong><small>${escapeHtml(it.text || '')}</small></div>`).join('')}</section>`;
     } else if (sec.type === 'featured' && items.length) {
       const limit = Math.max(2, Math.min(8, Number(sec.limit) || 4));
-      const picks = items.filter(i => i.image_url).slice(0, limit);
-      const list = picks.length ? picks : items.slice(0, limit);
-      html = `<section class="sf-shell sf-featured">
-        <div class="sf-sec-head"><h2>${escapeHtml(sec.title || text('Nos best-sellers', 'Best-sellers'))}</h2>${sec.subtitle ? `<p>${escapeHtml(sec.subtitle)}</p>` : ''}</div>
-        <div class="sf-featured-grid">${list.map(item => {
-          const sizes = Array.isArray(item.sizes) ? item.sizes : [];
-          const price = sizes.length ? Math.min(...sizes.map(sz => Number(sz.price))) : Number(item.price);
-          return `<article class="sf-card">${item.image_url ? `<div class="sf-card-media"><img src="${escapeHtml(item.image_url)}" alt="" loading="lazy"></div>` : ''}<div class="sf-card-body"><h4>${escapeHtml(item.name)}</h4><div class="sf-card-action"><strong>${formatPrice.format(price)}</strong><button type="button" class="add-item-btn" data-item-id="${escapeHtml(item.id)}">${text('Choisir', 'Choose')} +</button></div></div></article>`;
-        }).join('')}</div>
-      </section>`;
+      const list = featuredItems.length ? featuredItems.slice(0, limit) : items.filter(i => i.image_url).slice(0, limit);
+      if (list.length) {
+        html = `<section class="sf-shell sf-featured">
+          <div class="sf-sec-head"><h2>${escapeHtml(sec.title || text('Nos best-sellers', 'Best-sellers'))}</h2>${sec.subtitle ? `<p>${escapeHtml(sec.subtitle)}</p>` : ''}</div>
+          <div class="sf-featured-grid">${list.map(item => {
+            const sizes = Array.isArray(item.sizes) ? item.sizes : [];
+            const price = sizes.length ? Math.min(...sizes.map(sz => Number(sz.price))) : Number(item.price);
+            return `<article class="sf-card">${item.image_url ? `<div class="sf-card-media"><img src="${escapeHtml(item.image_url)}" alt="" loading="lazy"></div>` : ''}<div class="sf-card-body">${renderBadgeHtml(item.badge, escapeHtml)}<h4>${escapeHtml(item.name)}</h4><div class="sf-card-action"><strong>${formatPrice.format(price)}</strong><button type="button" class="add-item-btn" data-item-id="${escapeHtml(item.id)}">${text('Choisir', 'Choose')} +</button></div></div></article>`;
+          }).join('')}</div>
+        </section>`;
+      }
     } else if (sec.type === 'promo_banner') {
       html = `<section class="sf-shell sf-promo-callout">
         ${sec.badge ? `<span class="sf-promo-badge">${escapeHtml(sec.badge)}</span>` : ''}
@@ -160,12 +239,98 @@ export function renderExtraSectionsHtml(store, items, lang, escapeHtml) {
   return { beforeMenu: before.join(''), afterMenu: after.join('') };
 }
 
-export function mountStorefrontExtras(container, store, supabase, lang) {
+export async function mountStorefrontExtras(container, store, supabase, lang) {
   const en = lang === 'en';
   const text = (fr, e) => (en ? e : fr);
   applyThemeTokens(container.querySelector('.storefront'), store);
+  injectSeoSchema(store);
   injectPixels(store);
   trackStoreEvent(supabase, store, 'page_view');
+
+  // Handle 1-click unsubscribe links (?unsub=<uuid>)
+  const unsubToken = new URLSearchParams(location.search).get('unsub');
+  if (unsubToken && /^[0-9a-f-]{36}$/i.test(unsubToken) && !store.demo) {
+    try {
+      await supabase.rpc('restaurant_public_unsubscribe', { p_token: unsubToken });
+      const banner = document.createElement('div');
+      banner.className = 'sf-test';
+      banner.textContent = text('Vous êtes bien désinscrit(e) de notre liste.', 'You have been unsubscribed.');
+      container.prepend(banner);
+    } catch {}
+  }
+
+  // Show Open Now badge in details bar if opening_hours configured
+  const openStatus = getOpenNowStatus(store.opening_hours, lang);
+  const detailsBar = container.querySelector('.sf-details');
+  if (openStatus && detailsBar && !detailsBar.querySelector('.sf-open-pill')) {
+    const p = document.createElement('p');
+    p.innerHTML = `<strong class="sf-open-pill" style="color:${openStatus.open ? '#15803d' : '#b91c1c'}">● ${openStatus.label}</strong>`;
+    detailsBar.prepend(p);
+  }
+
+  // Extra Pages footer links & modal viewer
+  if (!store.demo) {
+    supabase.from('restaurant_pages').select('slug,title,content').eq('store_id', store.id).eq('enabled', true).then(({ data: pages }) => {
+      if (!pages?.length) return;
+      const footerShell = container.querySelector('footer .sf-shell');
+      if (!footerShell) return;
+      const nav = document.createElement('div');
+      nav.className = 'sf-footer-pages';
+      nav.innerHTML = pages.map(pg => `<button type="button" data-sf-page="${pg.slug}">${String(pg.title).replace(/</g, '&lt;')}</button>`).join('');
+      footerShell.appendChild(nav);
+      nav.querySelectorAll('[data-sf-page]').forEach(btn => {
+        btn.onclick = () => {
+          const pg = pages.find(x => x.slug === btn.dataset.sfPage);
+          if (!pg) return;
+          const modal = document.createElement('div');
+          modal.className = 'sf-popup-backdrop';
+          modal.innerHTML = `<div class="sf-popup-card" style="text-align:left;max-width:600px;max-height:80vh;overflow-y:auto">
+            <button type="button" class="sf-popup-close">×</button>
+            <h3>${String(pg.title).replace(/</g, '&lt;')}</h3>
+            <div style="white-space:pre-line;font-size:14px;line-height:1.6;color:#334155">${String(pg.content).replace(/</g, '&lt;')}</div>
+          </div>`;
+          document.body.appendChild(modal);
+          modal.querySelector('.sf-popup-close').onclick = () => modal.remove();
+          modal.onclick = e => { if (e.target === modal) modal.remove(); };
+        };
+      });
+    }).catch(() => {});
+  }
+
+  // Digital Loyalty Stamp Card lookup button in footer
+  if (store.marketing_config?.loyalty?.enabled && !store.demo) {
+    const footerShell = container.querySelector('footer .sf-shell');
+    if (footerShell && !footerShell.querySelector('#sf-loyalty-btn')) {
+      const btn = document.createElement('button');
+      btn.id = 'sf-loyalty-btn';
+      btn.type = 'button';
+      btn.className = 'sf-loyalty-trigger';
+      btn.textContent = text('🎁 Ma carte fidélité', '🎁 My Loyalty Card');
+      btn.onclick = () => {
+        const modal = document.createElement('div');
+        modal.className = 'sf-popup-backdrop';
+        modal.innerHTML = `<div class="sf-popup-card">
+          <button type="button" class="sf-popup-close">×</button>
+          <div class="sf-popup-badge">${text('CARTE FIDÉLITÉ', 'LOYALTY STAMPS')}</div>
+          <h3>${text('Vérifiez vos tampons', 'Check your stamps')}</h3>
+          <form id="sf-loy-form"><input name="contact" required placeholder="${text('Téléphone ou e-mail', 'Phone or email')}"><button type="submit" class="sf-primary" style="width:100%;justify-content:center">${text('Consulter', 'Check')}</button></form>
+          <div id="sf-loy-result" style="font-size:14px;font-weight:700;margin-top:8px"></div>
+        </div>`;
+        document.body.appendChild(modal);
+        modal.querySelector('.sf-popup-close').onclick = () => modal.remove();
+        modal.onclick = e => { if (e.target === modal) modal.remove(); };
+        modal.querySelector('#sf-loy-form').onsubmit = async e => {
+          e.preventDefault();
+          const out = modal.querySelector('#sf-loy-result');
+          const { data } = await supabase.rpc('restaurant_public_loyalty_lookup', { p_store_id: store.id, p_contact: e.target.elements.contact.value.trim() });
+          if (data?.enabled) {
+            out.innerHTML = `<div style="font-size:28px;color:#0f766e">${data.stamps} / ${data.required}</div><div>${String(data.reward_text || '').replace(/</g, '&lt;')}</div>`;
+          } else out.textContent = text('Carte non disponible.', 'Card unavailable.');
+        };
+      };
+      footerShell.appendChild(btn);
+    }
+  }
 
   // Subscribe form binding
   container.querySelectorAll('[data-sf-subscribe]').forEach(form => {
@@ -179,10 +344,7 @@ export function mountStorefrontExtras(container, store, supabase, lang) {
       try {
         if (!store.demo) {
           const { error } = await supabase.rpc('restaurant_public_subscribe', {
-            p_store_id: store.id,
-            p_email: email,
-            p_phone: phone,
-            p_source: form.dataset.sfSubscribe || 'newsletter',
+            p_store_id: store.id, p_email: email, p_phone: phone, p_source: form.dataset.sfSubscribe || 'newsletter',
           });
           if (error) throw error;
         }
@@ -199,7 +361,7 @@ export function mountStorefrontExtras(container, store, supabase, lang) {
     el.addEventListener('click', () => trackStoreEvent(supabase, store, 'promo_click'));
   });
 
-  // Welcome Promo Popup (Shopify-style)
+  // Welcome Promo Popup
   const popup = store.marketing_config?.popup;
   const popupKey = `allonssy_popup_seen_${store.id}`;
   if (popup?.enabled && !store.demo && !sessionStorage.getItem(popupKey)) {
