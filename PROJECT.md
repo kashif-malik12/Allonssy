@@ -18,19 +18,19 @@ The sources for this strategy are `web/accueil.html`, `web/plan.html`, `web/merc
 
 ## Delivery baseline
 
-- **Android** (`com.allonssy.app`, Google Play; `version: 1.3.3+11` in `pubspec.yaml` & `lib/core/config/app_version.dart`).
+- **Android** (`com.allonssy.app`, Google Play; `version: 1.3.4+12` in `pubspec.yaml` — Play production rollout recorded `2026-12-25` in [DECISIONS.md](DECISIONS.md)).
 - **Web** (`https://app.allonssy.com`, `https://royalfood.allonssy.com`, `https://*.allonssy.com`, `https://pro-*.allonssy.com`).
 - **iOS** (prepared; `web/.well-known/apple-app-site-association` present).
 - **Access Model:** Supports **guest browsing** for public routes (`/feed`, `/search`, `/marketplace`, `/gigs`, `/restaurants`, `/businesses`, `/foods`, `/p/:id`, `/post/:id` and SEO aliases `/actu/`, `/bonplan/`, `/entraide/`) plus authenticated onboarding (`/complete-profile` → `/feed-setup`) and admin routes (`/adminlive`, `/admin/review`, gated by `profiles.is_admin = true`).
 - **Languages:** Bilingual **French (`fr`)** (default) and **English (`en`)** via `lib/core/localization/app_locale_controller.dart`, `app_localizations.dart`, and `browser_language*.dart`.
 - **Operating Entity:** Tradister SASU (France).
 
-The primary Windows checkout is `F:/Dev Projects/Allonssy`. The server source snapshot at `home-web:/home/deploy/projects/allonssy` declares 1.3.2+10. The PC declares 1.3.3+11. The public web tree and app stores have their own release histories.
+The full Git repository lives on `home-web:/home/deploy/projects/allonssy` (`main`, `version: 1.3.4+12` as of `2026-12-25`), and `F:/Dev Projects/Allonssy/app` is a Flutter sparse checkout. Web portals gained Owner Website Admin, 4 switchable designs, and the Marketing Portal on `2026-12-25`. The public web tree and app stores have their own release histories.
 
 ## Maintenance backlog recorded on 2026-12-21
 
 - `home-web:/home/deploy/bin/seo_prerender.py` is **older** than local `scripts/seo_prerender.py` (lacks JSON-LD/sitemap/robots and contains a hardcoded fallback anon JWT) — do not overwrite local with the VM copy; consider redeploying the env-driven local version when updating `seo_prerender`.
   - `home-web:/home/deploy/bin/audit_and_polish_catalog.py` is slightly older than local (missing `auto_sync_disabled` and `restaurant_store_id IS NULL` guards).
-  - `web/app_version.json` intentionally keeps **`web: 1.3.3+11`** while **`android` and `ios` stay at `1.3.2` build `10`** (because `AppUpdateService` reads it live — bump mobile entries only once `1.3.3+11` is published to Google Play / App Store).
+  - **Version-file sync (`2026-12-25`):** `web/app_version.json` matches live `/var/www/local_social_web/app_version.json`: **`android: 1.3.4+12`**, **`web: 1.3.4+12`**, and **`ios: 1.3.2+10`** (until an iOS build is uploaded).
   - Local git branch `worktree-agent-a53c81ca` (`b080fb6`) is behind `main` (can be pruned once confirmed unneeded).
   - Uncommitted/local scratch artifacts in root (`flutter_01..06.log`, `flutter_01.png`, `analyze_output.txt`, `web_build.log`) — ignored or clean up as needed.
