@@ -73,6 +73,29 @@ function show(data){
  ${directions}${opening(data.hours)}</aside></div>
  ${services.length?`<section id="services"><h2>${t('Nos services','Our services')}</h2><div class="grid">${services.map((s,i)=>`<article><div class="eyebrow">${String(i+1).padStart(2,'0')}</div><h3>${escape(s.name)}</h3><p>${escape(s.text)}</p></article>`).join('')}</div></section>`:''}
  ${portfolio(data.photos,name)}
+ ${!demo ? `<section id="quote" style="margin-top:34px;background:#fff;border:1px solid #0f172a18;border-radius:18px;padding:24px;box-shadow:0 12px 30px #0f172a0a">
+   <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:10px">
+     <span style="background:#dcfce7;color:#166534;font-size:11px;font-weight:800;padding:4px 10px;border-radius:999px">⚡ ${t('Réponse moyenne < 2h','Avg. reply < 2h')}</span>
+     ${data.siret ? `<span style="background:#e0f2fe;color:#075985;font-size:11px;font-weight:800;padding:4px 10px;border-radius:999px">✓ SIRET ${escape(data.siret)}</span>` : ''}
+     ${data.has_decennale ? `<span style="background:#fef3c7;color:#92400e;font-size:11px;font-weight:800;padding:4px 10px;border-radius:999px">🛡️ ${t('Garantie décennale','Decennial insured')}</span>` : ''}
+   </div>
+   <h2 style="margin:0 0 6px">${t('Demander un devis ou un rendez-vous','Request a quote or booking')}</h2>
+   <p style="margin:0 0 14px;color:#475569;font-size:14px">${t('Décrivez votre besoin ou choisissez un créneau — réponse directe sans commission.','Describe your request or pick a preferred slot — direct reply with zero commission.')}</p>
+   <form id="pro-lead-form" style="display:grid;gap:10px;max-width:640px">
+     <div style="display:flex;gap:8px;flex-wrap:wrap">
+       <label style="flex:1;min-width:140px;font-size:12px;font-weight:700">${t('Type','Request type')}<select name="kind" style="width:100%;margin-top:4px;padding:10px;border:1px solid #cbd5e1;border-radius:10px;font-size:14px"><option value="quote">${t('Demande de devis','Quote request')}</option><option value="booking">${t('Rendez-vous','Appointment booking')}</option></select></label>
+       <label style="flex:1;min-width:140px;font-size:12px;font-weight:700">${t('Créneau souhaité','Preferred slot')}<input name="slot" placeholder="${t('Ex: Mardi matin / 14h','e.g. Tue morning / 2pm')}" style="width:100%;margin-top:4px;padding:10px;border:1px solid #cbd5e1;border-radius:10px;font-size:14px"></label>
+     </div>
+     <div style="display:flex;gap:8px;flex-wrap:wrap">
+       <label style="flex:1;min-width:180px;font-size:12px;font-weight:700">${t('Votre nom *','Your name *')}<input name="name" required minlength="2" style="width:100%;margin-top:4px;padding:10px;border:1px solid #cbd5e1;border-radius:10px;font-size:14px"></label>
+       <label style="flex:1;min-width:180px;font-size:12px;font-weight:700">${t('Téléphone','Phone')}<input name="phone" type="tel" style="width:100%;margin-top:4px;padding:10px;border:1px solid #cbd5e1;border-radius:10px;font-size:14px"></label>
+       <label style="flex:1;min-width:180px;font-size:12px;font-weight:700">${t('E-mail','Email')}<input name="email" type="email" style="width:100%;margin-top:4px;padding:10px;border:1px solid #cbd5e1;border-radius:10px;font-size:14px"></label>
+     </div>
+     <label style="font-size:12px;font-weight:700">${t('Détails de votre demande','Request details')}<textarea name="message" rows="3" maxlength="2000" style="width:100%;margin-top:4px;padding:10px;border:1px solid #cbd5e1;border-radius:10px;font-size:14px"></textarea></label>
+     <button type="submit" class="cta" style="width:fit-content;border:0;cursor:pointer">${t('Envoyer ma demande','Send request')} ↗</button>
+     <div id="pro-lead-status" role="status" style="font-size:13px;font-weight:700"></div>
+   </form>
+ </section>` : ''}
  <footer><p>© ${escape(name)}</p>${socHtml}<span>${demo?'Allonssy':'<a href="/admin" style="color:inherit;text-decoration:none;opacity:.6">Admin</a> · Allonssy'}</span></footer>`;
  if(data.photos?.length){
    const viewer=document.querySelector('#viewer');
@@ -81,6 +104,22 @@ function show(data){
      full.src=image.src;full.alt=image.alt;viewer.showModal();
    });
    viewer.onclick=e=>{if(e.target===viewer)viewer.close();};
+ }
+ const leadForm=root.querySelector('#pro-lead-form');
+ if(leadForm){
+   leadForm.onsubmit=async e=>{
+     e.preventDefault();
+     const fd=new FormData(leadForm);
+     const st=root.querySelector('#pro-lead-status');
+     st.textContent=t('Envoi…','Sending…');
+     const {error}=await api.rpc('pro_submit_lead',{
+       p_slug:slug,p_kind:String(fd.get('kind')||'quote'),p_name:String(fd.get('name')||''),
+       p_phone:String(fd.get('phone')||''),p_email:String(fd.get('email')||''),
+       p_slot:String(fd.get('slot')||''),p_message:String(fd.get('message')||''),p_photo_url:null
+     });
+     if(error){st.style.color='#b91c1c';st.textContent=error.message;}
+     else{st.style.color='#166534';st.textContent=t('✓ Demande envoyée ! Le professionnel vous répondra rapidement.','✓ Request sent! The provider will reply shortly.');leadForm.reset();}
+   };
  }
  if(demo){
    if(!customerDemo)document.querySelector('#theme').onchange=e=>navigate('category',e.target.value);
@@ -149,7 +188,7 @@ try{
  const {client}=await import('./client.js?v=1');api=client;
  window.addEventListener('error',e=>{try{api.rpc('report_client_error',{p_source:'professional_web',p_message:String(e.message||'Error').slice(0,500),p_page_url:location.href.slice(0,500),p_store_slug:slug||null,p_severity:'error'}).catch(()=>{});}catch{}});
  const isAdmin=/\/admin\/?$/.test(url.pathname);
- if(isAdmin&&!demo){const {mountProAdmin}=await import('./admin.js?v=shopify1');await mountProAdmin({root,api,slug,en,t,escape});}
+ if(isAdmin&&!demo){const {mountProAdmin}=await import('./admin.js?v=nonfood1');await mountProAdmin({root,api,slug,en,t,escape});}
  else if(demo)await startDemo();
  else await load(null,incoming||sessionStorage.getItem('pro-pass'));
 }catch{gate(t('Actualisez la page.','Refresh to try again.'));}

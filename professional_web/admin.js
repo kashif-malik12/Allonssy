@@ -23,6 +23,9 @@ function makeQrSvg(url) {
 export function mountProAdmin({ root, api, slug, en, t, escape }) {
   const urlObj = new URL(location.href);
   const startTab = urlObj.searchParams.get('tab');
+  let leads = [];
+  let leadsLoaded = false;
+  let devis = { client: '', address: '', line: 'Prestation de service', amount: '120', tva: '20', kind: 'DEVIS' };
   let activeTab = startTab === 'marketing' ? 'marketing' : startTab === 'basics' ? 'basics' : 'design';
   let viewport = 'desktop';
   let state = null;
@@ -176,6 +179,8 @@ export function mountProAdmin({ root, api, slug, en, t, escape }) {
         <button type="button" data-pa-tab="design" class="pa-tab ${activeTab === 'design' ? 'on' : ''}">🎨 Theme Studio</button>
         <button type="button" data-pa-tab="basics" class="pa-tab ${activeTab === 'basics' ? 'on' : ''}">✏️ ${t('Infos & Horaires', 'Info & Hours')}</button>
         <button type="button" data-pa-tab="marketing" class="pa-tab ${activeTab === 'marketing' ? 'on' : ''}">📣 ${t('Marketing, UTM & Pixels', 'Marketing, UTM & Pixels')}</button>
+        <button type="button" id="pa-tab-leads" data-pa-tab="leads" class="pa-tab ${activeTab === 'leads' ? 'on' : ''}">📥 ${t('Devis & RDV', 'Leads & Bookings')} ${leads.length ? `(${leads.length})` : ''}</button>
+        <button type="button" data-pa-tab="devis" class="pa-tab ${activeTab === 'devis' ? 'on' : ''}">📄 ${t('Générateur Devis/Facture', 'Quote/Invoice PDF')}</button>
       </div>
 
       ${msg ? `<div class="pa-msg ${msg.ok ? 'ok' : 'err'}" role="status">${escape(msg.text)}</div>` : ''}
@@ -216,6 +221,34 @@ export function mountProAdmin({ root, api, slug, en, t, escape }) {
             </div>
           </section>
         </div>
+      ` : activeTab === 'leads' ? `
+        <section class="pa-card">
+          <h3>📥 ${t('Boîte de réception Devis & Rendez-vous', 'Quotes & Bookings Inbox')}</h3>
+          ${!leads.length ? `<p style="color:#64748b;font-size:13px">${t('Aucune demande pour le moment. Partagez votre lien ', 'No requests yet. Share your link ')}<strong>${escape(slug)}.allonssy.com/#quote</strong>.</p>` : leads.map(l => `
+            <div class="pa-camp" style="flex-wrap:wrap">
+              <div style="flex:1;min-width:220px">
+                <strong>${escape(l.customer_name)} · <span style="text-transform:uppercase;font-size:11px;color:#0f766e">${escape(l.kind)}</span></strong>
+                <p>${escape(l.customer_phone || '')} ${escape(l.customer_email || '')} ${l.preferred_slot ? '· 📅 ' + escape(l.preferred_slot) : ''}</p>
+                <p>${escape(l.message || '')}</p>
+              </div>
+              <select data-pa-lead-status="${escape(l.id)}" style="width:auto;padding:6px 10px">
+                ${['new','quoted','accepted','closed'].map(st => `<option value="${st}" ${l.status === st ? 'selected' : ''}>${st.toUpperCase()}</option>`).join('')}
+              </select>
+            </div>`).join('')}
+        </section>
+      ` : activeTab === 'devis' ? `
+        <section class="pa-card" style="max-width:560px">
+          <h3>📄 ${t('Générateur rapide Devis / Facture PDF', 'Quick Quote / Invoice PDF')}</h3>
+          <label>${t('Document','Type')}<select id="pa-dv-kind"><option value="DEVIS" ${devis.kind==='DEVIS'?'selected':''}>DEVIS</option><option value="FACTURE" ${devis.kind==='FACTURE'?'selected':''}>FACTURE</option></select></label>
+          <label>${t('Client','Client')}<input id="pa-dv-client" value="${escape(devis.client)}" placeholder="Mme / M. Dupont"></label>
+          <label>${t('Adresse client','Client address')}<input id="pa-dv-addr" value="${escape(devis.address)}"></label>
+          <label>${t('Prestation','Service description')}<input id="pa-dv-line" value="${escape(devis.line)}"></label>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+            <label>${t('Montant HT (€)','Net amount (€)')}<input id="pa-dv-amt" type="number" step="0.01" value="${escape(devis.amount)}"></label>
+            <label>TVA (%)<select id="pa-dv-tva"><option value="0" ${devis.tva==='0'?'selected':''}>0% (franchise)</option><option value="10" ${devis.tva==='10'?'selected':''}>10%</option><option value="20" ${devis.tva==='20'?'selected':''}>20%</option></select></label>
+          </div>
+          <button type="button" id="pa-dv-print" class="pa-btn primary" style="margin-top:12px">🖨️ ${t('Imprimer / Enregistrer en PDF','Print / Save as PDF')}</button>
+        </section>
       ` : activeTab === 'basics' ? `
         <section class="pa-card">
           <div class="pa-grid">
@@ -282,6 +315,48 @@ export function mountProAdmin({ root, api, slug, en, t, escape }) {
     root.querySelectorAll('[data-pa-hour]').forEach(el => el.oninput = () => { draft.hours[Number(el.dataset.paHour)] = el.value; });
     root.querySelectorAll('[data-pa-social]').forEach(el => el.oninput = () => { draft.social_links[el.dataset.paSocial] = el.value; });
 
+    if (activeTab === 'leads' && !leadsLoaded) {
+      leadsLoaded = true;
+      api.rpc('pro_owner_list_leads', { p_slug: slug }).then(({ data }) => { if (Array.isArray(data)) { leads = data; render(); } }).catch(() => {});
+    }
+    root.querySelectorAll('[data-pa-lead-status]').forEach(sel => sel.onchange = async () => {
+      await api.rpc('pro_owner_update_lead_status', { p_slug: slug, p_lead_id: sel.dataset.paLeadStatus, p_status: sel.value });
+      const row = leads.find(x => x.id === sel.dataset.paLeadStatus); if (row) row.status = sel.value;
+      msg = { ok: true, text: t('Statut mis à jour.','Status updated.') }; render();
+    });
+    root.querySelector('#pa-dv-kind')?.addEventListener('change', e => { devis.kind = e.target.value; });
+    root.querySelector('#pa-dv-client')?.addEventListener('input', e => { devis.client = e.target.value; });
+    root.querySelector('#pa-dv-addr')?.addEventListener('input', e => { devis.address = e.target.value; });
+    root.querySelector('#pa-dv-line')?.addEventListener('input', e => { devis.line = e.target.value; });
+    root.querySelector('#pa-dv-amt')?.addEventListener('input', e => { devis.amount = e.target.value; });
+    root.querySelector('#pa-dv-tva')?.addEventListener('change', e => { devis.tva = e.target.value; });
+    root.querySelector('#pa-dv-print')?.addEventListener('click', () => {
+      const ht = Math.max(0, Number(devis.amount) || 0);
+      const tvaPct = Number(devis.tva) || 0;
+      const tvaAmt = ht * (tvaPct / 100);
+      const ttc = ht + tvaAmt;
+      const w = window.open('', '_blank', 'width=760,height=900'); if (!w) return;
+      const ref = `${devis.kind}-${new Date().toISOString().slice(0,10).replace(/-/g,'')}-${Math.floor(Math.random()*900+100)}`;
+      w.document.write(`<!doctype html><html><body style="font-family:system-ui;padding:42px;color:#0f172a">
+        <div style="display:flex;justify-content:space-between;border-bottom:2px solid #0f172a;padding-bottom:16px">
+          <div><h1 style="margin:0">${escape(state.content?.name || slug)}</h1><p style="margin:4px 0;font-size:13px">${escape(draft.address)} ${escape(draft.zip)} ${escape(draft.city)}<br>${escape(draft.phone)} · ${escape(draft.email)}</p></div>
+          <div style="text-align:right"><h2 style="margin:0;color:#0f766e">${escape(devis.kind)}</h2><p style="margin:4px 0;font-size:13px">N° ${ref}<br>${new Date().toLocaleDateString('fr-FR')}</p></div>
+        </div>
+        <div style="margin:26px 0"><strong>Client :</strong> ${escape(devis.client || '—')}<br>${escape(devis.address || '')}</div>
+        <table style="width:100%;border-collapse:collapse;font-size:14px">
+          <thead><tr style="background:#f1f5f9"><th style="text-align:left;padding:10px;border:1px solid #cbd5e1">Désignation</th><th style="text-align:right;padding:10px;border:1px solid #cbd5e1">Montant HT</th></tr></thead>
+          <tbody><tr><td style="padding:12px;border:1px solid #cbd5e1">${escape(devis.line)}</td><td style="padding:12px;border:1px solid #cbd5e1;text-align:right">${ht.toFixed(2)} €</td></tr></tbody>
+        </table>
+        <div style="margin-top:20px;margin-left:auto;width:260px;font-size:14px">
+          <div style="display:flex;justify-content:space-between;padding:4px 0"><span>Total HT :</span><strong>${ht.toFixed(2)} €</strong></div>
+          <div style="display:flex;justify-content:space-between;padding:4px 0"><span>TVA (${tvaPct}%) :</span><strong>${tvaAmt.toFixed(2)} €</strong></div>
+          <div style="display:flex;justify-content:space-between;padding:8px 0;border-top:2px solid #0f172a;font-size:17px"><span>Total TTC :</span><strong>${ttc.toFixed(2)} €</strong></div>
+        </div>
+        ${tvaPct===0?'<p style="font-size:11px;color:#475569;margin-top:24px">TVA non applicable, art. 293 B du CGI.</p>':''}
+        <script>setTimeout(()=>window.print(),250)</script>
+      </body></html>`);
+      w.document.close();
+    });
     root.querySelector('#pa-publish-top').onclick = () => saveUpdates({
       template_id: Number(draft.template_id) || 1,
       accent_color: draft.accent_color.trim() || null,
