@@ -41,6 +41,16 @@ class Post {
   final bool isOfficialBot;
   final bool isUnclaimed;
   final String? authorSiret;
+  final String? externalSource;
+
+  bool get isAutomatedNews =>
+      (externalSource ?? '').trim().toLowerCase() == 'live_news' ||
+      (authorOrgKind ?? '').trim().toLowerCase() == 'news_agency';
+
+  bool get isNeighbourPost =>
+      !isAutomatedNews &&
+      !isOfficialBot &&
+      (authorType ?? '').trim().toLowerCase() == 'person';
 
   bool get hasDiscount =>
       originalPrice != null &&
@@ -88,6 +98,7 @@ class Post {
     this.isOfficialBot = false,
     this.isUnclaimed = false,
     this.authorSiret,
+    this.externalSource,
   });
 
   factory Post.fromMap(Map<String, dynamic> map) {
@@ -179,6 +190,7 @@ class Post {
       isOfficialBot: isOfficialBot,
       isUnclaimed: isUnclaimed,
       authorSiret: authorSiret,
+      externalSource: (map['external_source'] as String?)?.trim(),
     );
   }
 }

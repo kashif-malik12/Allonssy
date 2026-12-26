@@ -411,6 +411,50 @@ class _HeaderRow extends StatelessWidget {
                       ),
                     ),
                   ],
+                  if (!isAnonymous && post.isAutomatedNews) ...[
+                    const SizedBox(width: 6),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                      decoration: BoxDecoration(
+                        color: Colors.blueGrey.shade50,
+                        borderRadius: BorderRadius.circular(4),
+                        border: Border.all(color: Colors.blueGrey.shade200),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(Icons.newspaper_rounded, size: 11, color: Colors.blueGrey.shade700),
+                          const SizedBox(width: 3),
+                          Text(
+                            'ACTU',
+                            style: TextStyle(
+                              fontSize: 10,
+                              fontWeight: FontWeight.w800,
+                              color: Colors.blueGrey.shade800,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ] else if (!isAnonymous && post.isNeighbourPost) ...[
+                    const SizedBox(width: 6),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                      decoration: BoxDecoration(
+                        color: Colors.amber.shade50,
+                        borderRadius: BorderRadius.circular(4),
+                        border: Border.all(color: Colors.amber.shade300),
+                      ),
+                      child: Text(
+                        'VOISIN',
+                        style: TextStyle(
+                          fontSize: 10,
+                          fontWeight: FontWeight.w800,
+                          color: Colors.amber.shade900,
+                        ),
+                      ),
+                    ),
+                  ],
                   if (!isAnonymous && post.authorSiret != null && post.authorSiret!.isNotEmpty) ...[
                     const SizedBox(width: 6),
                     Container(

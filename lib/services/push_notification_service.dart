@@ -231,6 +231,29 @@ class PushNotificationService {
     );
   }
 
+  /// Explicitly requests notification permission in response to a user action
+  /// (contextual opt-in) and syncs the FCM token immediately if granted.
+  Future<bool> requestPermissionAndSync() async {
+    if (!_firebaseSupportedOnThisPlatform) return false;
+    try {
+      await initializeFirebaseIfSupported();
+      final settings = await FirebaseMessaging.instance.requestPermission(
+        alert: true,
+        badge: true,
+        sound: true,
+      );
+      final granted = settings.authorizationStatus == AuthorizationStatus.authorized ||
+          settings.authorizationStatus == AuthorizationStatus.provisional;
+      if (granted) {
+        await syncCurrentUserToken();
+      }
+      return granted;
+    } catch (error) {
+      debugPrint('Contextual push opt-in failed: $error');
+      return false;
+    }
+  }
+
   Future<void> dispose() async {
     await _authSubscription?.cancel();
     _authSubscription = null;

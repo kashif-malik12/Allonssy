@@ -80,6 +80,8 @@ class _FeedScreenState extends State<FeedScreen> with WidgetsBindingObserver {
     if (_quickFilter == 'all') return _posts;
     return _posts.where((post) {
       switch (_quickFilter) {
+        case 'neighbours': return post.isNeighbourPost;
+        case 'news': return post.isAutomatedNews;
         case 'marketplace': return _isMarketplacePost(post);
         case 'gigs': return _isGigPost(post);
         case 'food': return _isFoodPost(post);
@@ -2989,6 +2991,8 @@ class _FeedScreenState extends State<FeedScreen> with WidgetsBindingObserver {
   List<(String, String)> get _quickFilterOptions {
     return [
       ('all', context.l10n.tr('all')),
+      ('neighbours', 'Voisins'),
+      ('news', 'Actu'),
       if (_marketplaceEnabled) ('marketplace', context.l10n.tr('marketplace')),
       if (_gigsEnabled) ('gigs', context.l10n.tr('gigs')),
       if (_foodAdsEnabled) ('food', context.l10n.tr('foods')),
