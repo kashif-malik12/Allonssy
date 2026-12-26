@@ -34,3 +34,8 @@
 - **Separate approvals:** Editing code does **not** authorize committing, pushing to `main`, deploying, sending emails, posting publicly, or changing billing. Obtain explicit approval for each action and scope.
 - **Public vs. private data:** Never put real customer, merchant, resident, tenant, PII, or personal financial data in demos, test fixtures, screenshots, or public marketing.
 - **Doc sprawl lock:** Keep only the 4 canonical root docs (`AGENTS.md`, `NOTES.md`, `PROJECT.md`, `DECISIONS.md`) on `home-web` (never duplicated in Windows `Allonssy\web\`). Do NOT create extra `.md` files or overwrite a newer copy with an older one.
+
+
+## Strict 4-File Documentation Lock (NO NEW `.md` FILES)
+- **ONLY these 4 `.md` files are allowed in this project:** `AGENTS.md`, `NOTES.md`, `PROJECT.md`, and `DECISIONS.md`.
+- **Do NOT create ANY new `.md` file** (no `TODO.md`, `PLAN.md`, `SUMMARY.md`, `REPORT.md`, `CHECKLIST.md`, etc.) anywhere in the repo unless the owner explicitly orders a specific new file by name. Merge all checklists, plans, notes, and summaries into the existing 4 files (`PROJECT.md` for scope/to-dos, `DECISIONS.md` for changelog, `AGENTS.md` for engineering guide; `NOTES.md` stays owner-locked).
