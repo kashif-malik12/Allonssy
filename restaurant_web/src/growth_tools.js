@@ -61,6 +61,14 @@ export function createGrowthPanels({ store, items, supabase, getLang, escapeHtml
   let bcast = { subject: '', body_text: '', target_source: 'all', promo_code: '' };
   let stampForm = { contact: '', name: '' };
   let pageEdit = { slug: 'allergens', title: 'Allergènes', content: '', enabled: true };
+  let bulkMenuText = '';
+  let opsDraft = {
+    pickup_slots_enabled: store.pickup_slots_enabled !== false,
+    pickup_slot_interval_min: Number(store.pickup_slot_interval_min || 15),
+    pickup_max_orders_per_slot: Number(store.pickup_max_orders_per_slot || 6),
+    whatsapp_number: store.whatsapp_number || '',
+    online_payments_enabled: Boolean(store.online_payments_enabled),
+  };
 
   const mc = () => (store.marketing_config && typeof store.marketing_config === 'object' ? store.marketing_config : {});
 
@@ -178,7 +186,7 @@ export function createGrowthPanels({ store, items, supabase, getLang, escapeHtml
       return `<section class="bg-white rounded-2xl border border-slate-200 p-5 space-y-3 max-w-2xl">
         ${statusBanner()}
         <h3 class="text-sm font-black text-slate-900 uppercase">🌍 ${say('Nom de domaine personnalisé', 'Custom Domain')}</h3>
-        <p class="text-xs text-slate-500">${say('Connectez votre propre domaine (ex: www.monrestaurant.fr). Pointez un enregistrement CNAME vers app.allonssy.com.', 'Connect your own domain (e.g. www.myrestaurant.com). Point a CNAME record to app.allonssy.com.')}</p>
+        <p class="text-xs text-slate-500">${say('Connectez votre propre domaine (ex: www.monrestaurant.fr). Pointez un enregistrement CNAME vers app.allonssy.com. Les domaines ajoutés sont validés et activés manuellement sous 24h (HTTPS automatique).', 'Connect your own domain (e.g. www.myrestaurant.com). Point a CNAME record to app.allonssy.com. Requested domains are verified and activated within 24h (auto HTTPS).')}</p>
         <div class="flex gap-2">
           <input id="gt-dom-input" value="${escapeHtml(newDomain)}" placeholder="www.monrestaurant.fr" class="flex-1 rounded-xl border border-slate-300 px-3 py-2 text-sm">
           <button type="button" id="gt-dom-add" class="px-4 py-2 rounded-xl bg-teal-700 text-white text-xs font-extrabold">+ ${say('Ajouter', 'Add')}</button>
@@ -206,6 +214,87 @@ export function createGrowthPanels({ store, items, supabase, getLang, escapeHtml
         if (demo) return;
         await supabase.from('restaurant_custom_domains').delete().eq('id', b.dataset.gtDomDel).eq('store_id', store.id);
         loaded.domains = false; rerender();
+      });
+    },
+
+    renderOperations() {
+      return `<div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <section class="bg-white rounded-2xl border border-slate-200 p-5 space-y-3">
+          ${statusBanner()}
+          <h3 class="text-sm font-black text-slate-900">⚙️ ${say('Commandes, Créneaux & Paiement', 'Ordering, Slots & Payments')}</h3>
+          <label class="flex items-center justify-between gap-2 text-xs font-bold text-slate-700 py-1">
+            <span>${say('Activer les créneaux de retrait', 'Enable pickup time slots')}</span>
+            <input type="checkbox" id="gt-ops-slots" ${opsDraft.pickup_slots_enabled ? 'checked' : ''} class="w-4 h-4 accent-teal-700">
+          </label>
+          <div class="grid grid-cols-2 gap-2">
+            <label class="text-xs font-bold text-slate-700">${say('Intervalle (min)', 'Slot interval (min)')}
+              <input id="gt-ops-interval" type="number" min="5" max="60" value="${opsDraft.pickup_slot_interval_min}" class="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm">
+            </label>
+            <label class="text-xs font-bold text-slate-700">${say('Max commandes / créneau', 'Max orders / slot')}
+              <input id="gt-ops-max" type="number" min="1" max="100" value="${opsDraft.pickup_max_orders_per_slot}" class="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm">
+            </label>
+          </div>
+          <label class="block text-xs font-bold text-slate-700">${say('Numéro WhatsApp (pour confirmation client)', 'WhatsApp number (customer confirmation)')}
+            <input id="gt-ops-wa" value="${escapeHtml(opsDraft.whatsapp_number)}" placeholder="+33612345678" class="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm">
+          </label>
+          <div class="p-3 rounded-xl border border-slate-200 bg-slate-50 space-y-1.5">
+            <label class="flex items-center justify-between gap-2 text-xs font-bold text-slate-800">
+              <span>💳 ${say('Paiement carte en ligne (Stripe)', 'Online card payment (Stripe)')}</span>
+              <input type="checkbox" id="gt-ops-pay" ${opsDraft.online_payments_enabled ? 'checked' : ''} class="w-4 h-4 accent-teal-700">
+            </label>
+            <p class="text-[11px] text-slate-500">${say('Nécessite la configuration serveur STRIPE_SECRET_KEY. En attendant, le paiement au retrait reste actif sans interruption.', 'Requires server STRIPE_SECRET_KEY configuration. Until connected, pay-at-pickup remains active seamlessly.')}</p>
+          </div>
+          <button type="button" id="gt-ops-save" class="w-full py-2.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-extrabold">${say('💾 Enregistrer les paramètres', '💾 Save settings')}</button>
+        </section>
+
+        <section class="bg-white rounded-2xl border border-slate-200 p-5 space-y-3">
+          <h3 class="text-sm font-black text-slate-900">📥 ${say('Import rapide de carte (2 min)', 'Quick Bulk Menu Import (2 min)')}</h3>
+          <p class="text-xs text-slate-500">${say('Collez une ligne par plat : Nom | Prix | Catégorie | Description (optionnel). Les catégories manquantes sont créées automatiquement.', 'Paste one item per line: Name | Price | Category | Description (optional). Missing categories are auto-created.')}</p>
+          <textarea id="gt-bulk-text" rows="7" placeholder="Classic Burger | 9.50 | Burgers | Steak, cheddar, sauce maison&#10;Tacos M | 8.00 | Tacos | 1 viande au choix&#10;Coca-Cola 33cl | 2.00 | Boissons |" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs font-mono">${escapeHtml(bulkMenuText)}</textarea>
+          <div class="flex gap-2">
+            <label class="flex-1 text-center cursor-pointer px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold text-slate-700 hover:bg-slate-50">
+              📄 ${say('Charger CSV/TXT', 'Upload CSV/TXT')}
+              <input id="gt-bulk-file" type="file" accept=".csv,.txt" class="hidden">
+            </label>
+            <button type="button" id="gt-bulk-import" class="flex-1 px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-extrabold">${say('Importer les plats', 'Import items')}</button>
+          </div>
+        </section>
+      </div>`;
+    },
+    bindOperations(container, rerender) {
+      container.querySelector('#gt-ops-slots')?.addEventListener('change', e => { opsDraft.pickup_slots_enabled = e.target.checked; });
+      container.querySelector('#gt-ops-interval')?.addEventListener('input', e => { opsDraft.pickup_slot_interval_min = Number(e.target.value || 15); });
+      container.querySelector('#gt-ops-max')?.addEventListener('input', e => { opsDraft.pickup_max_orders_per_slot = Number(e.target.value || 6); });
+      container.querySelector('#gt-ops-wa')?.addEventListener('input', e => { opsDraft.whatsapp_number = e.target.value; });
+      container.querySelector('#gt-ops-pay')?.addEventListener('change', e => { opsDraft.online_payments_enabled = e.target.checked; });
+      container.querySelector('#gt-ops-save')?.addEventListener('click', async () => {
+        if (demo) { msg = { ok: true, text: say('Mode démo : paramètres non enregistrés.', 'Demo mode: settings not saved.') }; rerender(); return; }
+        const { data, error } = await supabase.rpc('restaurant_owner_update_operations', { p_store_id: store.id, p_payload: opsDraft });
+        if (error) msg = { ok: false, text: error.message };
+        else { Object.assign(store, data); onStoreUpdated?.(store); msg = { ok: true, text: say('Paramètres enregistrés.', 'Operations settings saved.') }; }
+        rerender();
+      });
+      container.querySelector('#gt-bulk-text')?.addEventListener('input', e => { bulkMenuText = e.target.value; });
+      container.querySelector('#gt-bulk-file')?.addEventListener('change', async e => {
+        const f = e.target.files?.[0]; if (!f) return;
+        bulkMenuText = await f.text();
+        rerender();
+      });
+      container.querySelector('#gt-bulk-import')?.addEventListener('click', async () => {
+        if (demo) { msg = { ok: true, text: say('Mode démo : import simulé.', 'Demo mode: import simulated.') }; rerender(); return; }
+        const parsed = bulkMenuText.split(/\r?\n/).map(l => l.trim()).filter(Boolean).map(line => {
+          const sep = line.includes('|') ? '|' : (line.includes(';') ? ';' : ',');
+          const [name, price, category, description] = line.split(sep).map(s => (s || '').trim());
+          return { name, price: price || '0', category: category || 'Menu', description: description || '' };
+        }).filter(x => x.name && x.name.toLowerCase() !== 'name' && x.name.toLowerCase() !== 'nom');
+        if (!parsed.length) { msg = { ok: false, text: say('Aucune ligne valide détectée.', 'No valid lines detected.') }; rerender(); return; }
+        const { data, error } = await supabase.rpc('restaurant_owner_bulk_import_menu', { p_store_id: store.id, p_items: parsed.slice(0, 150) });
+        if (error) msg = { ok: false, text: error.message };
+        else {
+          msg = { ok: true, text: say(`${data.inserted} plat(s) importé(s), ${data.categories_created} catégorie(s) créée(s). Actualisez la caisse pour voir la carte.`, `${data.inserted} item(s) imported, ${data.categories_created} category(s) created.`) };
+          bulkMenuText = '';
+        }
+        rerender();
       });
     },
 

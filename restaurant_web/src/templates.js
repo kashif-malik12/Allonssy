@@ -1,5 +1,5 @@
 // IDs match restaurant_ops.templates. Both preview and deployed stores use this registry.
-const templates = new Map([[1, () => import('./pos_view.js?v=growth1')]]);
+const templates = new Map([[1, () => import('./pos_view.js?v=market2')]]);
 export async function renderRegister(root, store, categories, items, client, demo = false, options = {}) {
   const load = templates.get(store.template_id);
   if (!load) throw new Error('Unsupported POS template');
@@ -9,8 +9,8 @@ export async function renderRegister(root, store, categories, items, client, dem
 
 const DESIGN_KEYS = { 1: 'classic', 2: 'noir', 3: 'fresh', 4: 'terracotta', 5: 'luxe', 6: 'ocean' };
 const storefrontEntry = {
-  css: new URL('./storefront.css?v=growth1', import.meta.url),
-  load: () => import('./menu_view.js?v=growth1'),
+  css: new URL('./storefront.css?v=market2', import.meta.url),
+  load: () => import('./menu_view.js?v=market2'),
 };
 const websites = new Map([1, 2, 3, 4, 5, 6].map(id => [id, storefrontEntry]));
 export function hasLayout(web, id) { return (web ? websites : templates).has(id); }

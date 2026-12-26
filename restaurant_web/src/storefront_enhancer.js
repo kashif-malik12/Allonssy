@@ -3,6 +3,7 @@
 // 1-click unsubscribe handler, privacy-first UTM/funnel tracking, and validated pixels.
 
 import { FONT_PAIRS, RADIUS_MAP, resolveThemeSettings, resolveSections } from './theme_defaults.js?v=shopify1';
+import { hasMarketingConsent, mountConsentBanner } from './consent_and_errors.js?v=market2';
 
 const BADGE_LABELS = {
   best_seller: ['★ Best-seller', '#fef3c7', '#92400e'],
@@ -50,6 +51,7 @@ export function getSavedUtm() {
 export function trackStoreEvent(supabase, store, eventType, value = null) {
   if (!supabase || !store?.id || store.demo) return;
   const utm = getSavedUtm();
+  trackPixelEvent(eventType, value);
   supabase.rpc('restaurant_public_track', {
     p_store_id: store.id,
     p_event: eventType,
@@ -122,8 +124,39 @@ export function getOpenNowStatus(openingHours, lang) {
   } catch { return null; }
 }
 
+function hasConfiguredPixels(store) {
+  const pixels = store?.marketing_config?.pixels;
+  if (!pixels || typeof pixels !== 'object') return false;
+  return Boolean(
+    (pixels.ga4 && /^G-[A-Z0-9]{6,14}$/.test(pixels.ga4)) ||
+    (pixels.meta && /^\d{10,20}$/.test(pixels.meta)) ||
+    (pixels.tiktok && /^[A-Z0-9]{8,32}$/.test(pixels.tiktok))
+  );
+}
+
+export function trackPixelEvent(eventType, value = null) {
+  if (!hasMarketingConsent()) return;
+  try {
+    const num = Number(value);
+    const val = Number.isFinite(num) && num > 0 ? num : undefined;
+    if (window.gtag) {
+      const map = { add_to_cart: 'add_to_cart', begin_checkout: 'begin_checkout', order_complete: 'purchase' };
+      if (map[eventType]) window.gtag('event', map[eventType], val ? { value: val, currency: 'EUR' } : {});
+    }
+    if (window.fbq) {
+      const map = { add_to_cart: 'AddToCart', begin_checkout: 'InitiateCheckout', order_complete: 'Purchase' };
+      if (map[eventType]) window.fbq('track', map[eventType], val ? { value: val, currency: 'EUR' } : {});
+    }
+    if (window.ttq?.track) {
+      const map = { add_to_cart: 'AddToCart', begin_checkout: 'InitiateCheckout', order_complete: 'CompletePayment' };
+      if (map[eventType]) window.ttq.track(map[eventType], val ? { value: val, currency: 'EUR' } : {});
+    }
+  } catch {}
+}
+
 export function injectPixels(store) {
   if (store.demo || store.is_test_mode) return;
+  if (!hasMarketingConsent()) return;
   const pixels = store.marketing_config?.pixels;
   if (!pixels || typeof pixels !== 'object') return;
   if (pixels.ga4 && /^G-[A-Z0-9]{6,14}$/.test(pixels.ga4) && !window.__allonssyGa4) {
@@ -135,7 +168,7 @@ export function injectPixels(store) {
     window.dataLayer = window.dataLayer || [];
     window.gtag = function () { window.dataLayer.push(arguments); };
     window.gtag('js', new Date());
-    window.gtag('config', pixels.ga4);
+    window.gtag('config', pixels.ga4, { anonymize_ip: true });
   }
   if (pixels.meta && /^\d{10,20}$/.test(pixels.meta) && !window.__allonssyMeta) {
     window.__allonssyMeta = true;
@@ -147,6 +180,23 @@ export function injectPixels(store) {
     'https://connect.facebook.net/en_US/fbevents.js');
     window.fbq('init', pixels.meta);
     window.fbq('track', 'PageView');
+    /* eslint-enable */
+  }
+  if (pixels.tiktok && /^[A-Z0-9]{8,32}$/.test(pixels.tiktok) && !window.__allonssyTikTok) {
+    window.__allonssyTikTok = true;
+    /* eslint-disable */
+    !function (w, d, t) {
+      w.TiktokAnalyticsObject=t;var ttq=w[t]=w[t]||[];
+      ttq.methods=["page","track","identify","instances","debug","on","off","once","ready","alias","group","enableCookie","disableCookie"];
+      ttq.setAndDefer=function(t,e){t[e]=function(){t.push([e].concat(Array.prototype.slice.call(arguments,0)))}};
+      for(var i=0;i<ttq.methods.length;i++)ttq.setAndDefer(ttq,ttq.methods[i]);
+      ttq.load=function(e,n){var i="https://analytics.tiktok.com/i18n/pixel/events.js";
+      ttq._i=ttq._i||{};ttq._i[e]=[];ttq._i[e]._u=i;ttq._t=ttq._t||{};ttq._t[e]=+new Date;
+      var o=document.createElement("script");o.type="text/javascript";o.async=!0;o.src=i+"?sdkid="+e+"&lib="+t;
+      var a=document.getElementsByTagName("script")[0];a.parentNode.insertBefore(o,a)};
+      ttq.load(pixels.tiktok);
+      ttq.page();
+    }(window, document, 'ttq');
     /* eslint-enable */
   }
 }
@@ -244,8 +294,22 @@ export async function mountStorefrontExtras(container, store, supabase, lang) {
   const text = (fr, e) => (en ? e : fr);
   applyThemeTokens(container.querySelector('.storefront'), store);
   injectSeoSchema(store);
+  if (!store.demo && !store.is_test_mode && hasConfiguredPixels(store)) {
+    mountConsentBanner(container, {
+      lang,
+      hasTrackers: true,
+      onAccept: () => injectPixels(store),
+    });
+  }
   injectPixels(store);
   trackStoreEvent(supabase, store, 'page_view');
+
+  // Live order status tracker (?order=<uuid>)
+  const orderToken = new URLSearchParams(location.search).get('order');
+  const paidFlag = new URLSearchParams(location.search).get('paid');
+  if (orderToken && /^[0-9a-f-]{36}$/i.test(orderToken) && !store.demo) {
+    mountOrderTrackerModal(supabase, orderToken, lang, paidFlag);
+  }
 
   // Handle 1-click unsubscribe links (?unsub=<uuid>)
   const unsubToken = new URLSearchParams(location.search).get('unsub');
@@ -402,4 +466,71 @@ export async function mountStorefrontExtras(container, store, supabase, lang) {
       };
     }, delayMs);
   }
+}
+
+
+export function mountOrderTrackerModal(supabase, token, lang = 'fr', paidFlag = null) {
+  const en = lang === 'en';
+  const text = (fr, e) => (en ? e : fr);
+  document.getElementById('sf-order-tracker')?.remove();
+  const modal = document.createElement('div');
+  modal.id = 'sf-order-tracker';
+  modal.className = 'sf-popup-backdrop';
+  document.body.appendChild(modal);
+
+  let timer = null;
+  const close = () => { if (timer) clearInterval(timer); modal.remove(); };
+
+  const statusSteps = [
+    ['received', text('Reçue', 'Received')],
+    ['preparing', text('En préparation', 'Preparing')],
+    ['ready', text('Prête', 'Ready')],
+    ['completed', text('Terminée', 'Completed')],
+  ];
+
+  async function refresh() {
+    const { data, error } = await supabase.rpc('restaurant_get_order_status', { p_token: token });
+    if (error || !data) {
+      modal.innerHTML = `<div class="sf-popup-card">
+        <button type="button" class="sf-popup-close">×</button>
+        <h3>${text('Suivi indisponible', 'Tracking unavailable')}</h3>
+        <p>${text('Vérifiez le lien de suivi ou contactez le restaurant.', 'Check the tracking link or contact the restaurant.')}</p>
+      </div>`;
+      modal.querySelector('.sf-popup-close').onclick = close;
+      return;
+    }
+    const idx = Math.max(0, statusSteps.findIndex(([k]) => k === data.status));
+    const cancelled = data.status === 'cancelled';
+    const paidBadge = data.payment_status === 'paid'
+      ? `<span class="sf-trk-badge ok">✓ ${text('Payée en ligne', 'Paid online')}</span>`
+      : `<span class="sf-trk-badge warn">${text('Paiement au retrait', 'Pay at pickup')}</span>`;
+    const paidNotice = paidFlag === '1'
+      ? `<div class="sf-trk-note ok">✓ ${text('Paiement confirmé !', 'Payment confirmed!')}</div>`
+      : paidFlag === '0'
+        ? `<div class="sf-trk-note warn">${text('Paiement en ligne annulé — vous pourrez régler au retrait.', 'Online payment canceled — you can pay at pickup.')}</div>`
+        : '';
+
+    modal.innerHTML = `<div class="sf-popup-card" style="text-align:left;max-width:460px">
+      <button type="button" class="sf-popup-close">×</button>
+      <div class="sf-popup-badge">${text('SUIVI DE COMMANDE EN DIRECT', 'LIVE ORDER TRACKER')}</div>
+      <h3 style="margin:0">${String(data.store_name || '').replace(/</g,'&lt;')} · #${String(data.daily_number || data.order_number || '')}</h3>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">${paidBadge}<span style="font-size:13px;font-weight:800;color:#0f172a">${Number(data.total_price || 0).toFixed(2)} €</span></div>
+      ${paidNotice}
+      ${cancelled ? `<div class="sf-trk-note warn">${text('Commande annulée.', 'Order canceled.')}</div>` : `
+        <ol class="sf-trk-steps">
+          ${statusSteps.map(([, label], i) => `<li class="${i <= idx ? 'done' : ''} ${i === idx ? 'current' : ''}"><span>${i + 1}</span><strong>${label}</strong></li>`).join('')}
+        </ol>`}
+      ${data.pickup_time ? `<p style="font-size:13px;color:#475569;margin:0"><strong>${text('Retrait prévu :', 'Pickup time:')}</strong> ${String(data.pickup_time).replace(/</g,'&lt;')}</p>` : ''}
+      ${data.store_address ? `<a class="sf-secondary" style="width:100%;justify-content:center;text-decoration:none" target="_blank" rel="noopener" href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(data.store_address)}">📍 ${text('Itinéraire vers le restaurant', 'Directions to restaurant')}</a>` : ''}
+      <p style="font-size:11px;color:#64748b;margin:0;text-align:center">${text('Actualisation automatique toutes les 15 secondes', 'Auto-refreshes every 15 seconds')}</p>
+    </div>`;
+    modal.querySelector('.sf-popup-close').onclick = close;
+    modal.onclick = e => { if (e.target === modal) close(); };
+    if (data.status === 'completed' || data.status === 'cancelled') {
+      if (timer) { clearInterval(timer); timer = null; }
+    }
+  }
+
+  refresh();
+  timer = setInterval(refresh, 15000);
 }

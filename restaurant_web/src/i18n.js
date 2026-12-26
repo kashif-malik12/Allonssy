@@ -260,7 +260,7 @@ export const translations = {
     z_perpetual_grand_total: 'GRAND TOTAL PERPÉTUEL (GTP) :',
     z_sha256_seal: 'Empreinte Cryptographique SHA-256 :',
     z_closed_by: 'Clôturé par :',
-    z_legal_notice: 'Document d\'homologation fiscale inaltérable – Article 286 I-3° bis du CGI',
+    z_legal_notice: 'Journal de caisse à chaînage SHA-256 (vérification NF525/LNE requise pour usage fiscal principal – Art. 286 I-3° bis CGI)',
     btn_print_z: '🖨️ Imprimer Rapport Z',
 
     // Public Menu (if viewed)
@@ -517,7 +517,7 @@ export const translations = {
     z_perpetual_grand_total: 'PERPETUAL GRAND TOTAL (GTP):',
     z_sha256_seal: 'SHA-256 Cryptographic Seal:',
     z_closed_by: 'Closed by:',
-    z_legal_notice: 'Tamper-evident legal fiscal record – Article 286 I-3° bis du CGI',
+    z_legal_notice: 'SHA-256 tamper-evident register log (NF525/LNE certification required for primary VAT-liable POS use – Art. 286 I-3° bis CGI)',
     btn_print_z: '🖨️ Print Z-Report',
 
     // Public Menu (if viewed)

@@ -1,4 +1,5 @@
-import { renderRegister,renderWebsite,hasLayout } from './templates.js?v=growth1';
+import { renderRegister,renderWebsite,hasLayout } from './templates.js?v=market2';
+import { initErrorMonitoring } from './consent_and_errors.js?v=market2';
 
 
 async function initApp() {
@@ -43,6 +44,7 @@ async function initApp() {
       const {preview}=await import('./preview.js?v=menus8');
       const {demoPair}=await import('./demo_pair.js?v=guest9');
       const {supabase:api}=await import('./supabase.js?v=channels4');
+      import('./consent_and_errors.js?v=market2').then(m => m.initErrorMonitoring({ source: isPos ? 'pos_demo' : 'storefront_demo', storeSlug: slug, supabase: api })).catch(() => {});
       const pair=await demoPair(appContainer,webDemo,id,api,guest);
       if(!pair)return;
       const sample=preview(id,pair);

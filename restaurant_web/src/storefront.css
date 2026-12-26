@@ -326,3 +326,27 @@
 .sf-footer-pages { display: flex; flex-wrap: wrap; gap: 14px; font-size: .82rem; font-weight: 700; }
 .sf-footer-pages button, .sf-loyalty-trigger { background: transparent; border: 1px solid var(--rule); border-radius: 999px; padding: 5px 12px; font-size: .8rem; font-weight: 700; cursor: pointer; color: var(--ink); }
 .sf-loyalty-trigger:hover, .sf-footer-pages button:hover { border-color: var(--red); color: var(--red); }
+
+
+/* CNIL/GDPR equal-weight consent bar */
+.sf-consent-banner { position: fixed; left: 12px; right: 12px; bottom: 12px; z-index: 95; background: #0f172a; color: #f8fafc; border-radius: 16px; padding: 14px 16px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; box-shadow: 0 20px 50px #0006; max-width: 960px; margin: 0 auto; }
+.sf-consent-copy { flex: 1 1 260px; display: grid; gap: 2px; font-size: 12px; line-height: 1.4; }
+.sf-consent-copy strong { font-size: 13px; color: #fff; }
+.sf-consent-copy span { color: #cbd5e1; }
+.sf-consent-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.sf-consent-btn { min-width: 108px; padding: 9px 16px; border-radius: 10px; border: 1px solid #f8fafc; background: #f8fafc; color: #0f172a; font-size: 12px; font-weight: 800; cursor: pointer; }
+.sf-consent-btn:hover { opacity: .9; }
+
+/* Live Order Tracker */
+.sf-trk-badge { font-size: 11px; font-weight: 800; padding: 3px 9px; border-radius: 999px; }
+.sf-trk-badge.ok { background: #dcfce7; color: #166534; }
+.sf-trk-badge.warn { background: #fef3c7; color: #92400e; }
+.sf-trk-note { font-size: 12px; font-weight: 700; padding: 9px 12px; border-radius: 10px; }
+.sf-trk-note.ok { background: #dcfce7; color: #166534; }
+.sf-trk-note.warn { background: #fef3c7; color: #92400e; }
+.sf-trk-steps { list-style: none; padding: 0; margin: 6px 0; display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+.sf-trk-steps li { display: grid; gap: 4px; justify-items: center; text-align: center; font-size: 11px; color: #94a3b8; }
+.sf-trk-steps li span { width: 26px; height: 26px; border-radius: 999px; background: #e2e8f0; color: #64748b; display: flex; align-items: center; justify-content: center; font-weight: 800; }
+.sf-trk-steps li.done span { background: #16a34a; color: #fff; }
+.sf-trk-steps li.current span { box-shadow: 0 0 0 4px #16a34a33; }
+.sf-trk-steps li.done strong { color: #0f172a; }

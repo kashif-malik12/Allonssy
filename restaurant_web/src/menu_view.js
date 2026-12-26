@@ -1,4 +1,4 @@
-import { mountStorefrontExtras, trackStoreEvent, getSavedUtm } from './storefront_enhancer.js?v=growth1';
+import { mountStorefrontExtras, trackStoreEvent, getSavedUtm } from './storefront_enhancer.js?v=market2';
 import { tileState, mountTiles, variantTile } from './variant_tiles.js';
 import { catalogEntriesByName } from './catalog_sort.js';
 
@@ -21,6 +21,10 @@ export function renderMenuView(container, store, categories, items, supabase, de
   let isCartOpen = false;
   let activeOrder = null;
   let appliedPromo = null;
+  let pickupSlots = [];
+  let pickupSlotsLoaded = false;
+  let selectedSlotIso = '';
+  let selectedPaymentPref = 'at_pickup';
   let promoInputCode = getSavedUtm().promo || '';
   let promoFeedback = '';
   let orderTrackingTimer = null;
@@ -666,12 +670,13 @@ export function renderMenuView(container, store, categories, items, supabase, de
               <input type="tel" id="cust-phone-input" ${store.demo?'value="00 00 00 00 00" readonly':''} placeholder="06 12 34 56 78" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:ring-2 focus:ring-orange-500 text-sm">
             </div>
             <div>
-              <label class="block text-xs font-semibold text-slate-600 mb-1">Heure de retrait souhaitée</label>
+              <label class="block text-xs font-semibold text-slate-600 mb-1">${currentLang === 'en' ? 'Preferred pickup time' : 'Créneau de retrait souhaité'}</label>
               <select id="cust-time-select" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:ring-2 focus:ring-orange-500 text-sm bg-white">
-                <option value="${escapeHtml(pickupDefault)}">${escapeHtml(pickupDefault)}</option>
-                <option value="Dans 30 minutes">Dans 30 minutes</option>
-                <option value="Dans 45 minutes">Dans 45 minutes</option>
-                <option value="Dans 1 heure">Dans 1 heure</option>
+                <option value="${escapeHtml(pickupDefault)}" data-iso="">${escapeHtml(pickupDefault)}</option>
+                ${pickupSlots.length ? pickupSlots.map(sl => `<option value="${currentLang === 'en' ? 'Pickup at ' : 'Retrait à '}${escapeHtml(sl.label)}" data-iso="${escapeHtml(sl.iso)}" ${selectedSlotIso === sl.iso ? 'selected' : ''} ${sl.available ? '' : 'disabled'}>${escapeHtml(sl.label)}${sl.available ? ` (${Math.max(0, Number(sl.max) - Number(sl.used))} ${currentLang === 'en' ? 'left' : 'dispo'})` : (currentLang === 'en' ? ' (Full)' : ' (Complet)')}</option>`).join('') : `
+                <option value="Dans 30 minutes" data-iso="">Dans 30 minutes</option>
+                <option value="Dans 45 minutes" data-iso="">Dans 45 minutes</option>
+                <option value="Dans 1 heure" data-iso="">Dans 1 heure</option>`}
               </select>
             </div>
 
@@ -701,11 +706,19 @@ export function renderMenuView(container, store, categories, items, supabase, de
               ${promoFeedback ? `<p class="text-[11px] font-bold ${appliedPromo ? 'text-emerald-700' : 'text-red-600'}">${escapeHtml(promoFeedback)}</p>` : ''}
             </div>` : ''}
 
-            <!-- Payment mode note -->
+            <!-- Payment mode selector -->
+            ${store.online_payments_enabled && !store.demo ? `
+            <div class="space-y-1.5">
+              <label class="block text-xs font-semibold text-slate-600">${currentLang === 'en' ? 'Payment method' : 'Mode de paiement'}</label>
+              <div class="grid grid-cols-2 gap-2">
+                <button type="button" data-pay-pref="at_pickup" class="px-3 py-2.5 rounded-xl border text-xs font-bold ${selectedPaymentPref === 'at_pickup' ? 'border-orange-600 bg-orange-50 text-orange-900' : 'border-slate-200 bg-white text-slate-700'}">🏪 ${currentLang === 'en' ? 'Pay at pickup' : 'Au retrait'}</button>
+                <button type="button" data-pay-pref="card_online" class="px-3 py-2.5 rounded-xl border text-xs font-bold ${selectedPaymentPref === 'card_online' ? 'border-orange-600 bg-orange-50 text-orange-900' : 'border-slate-200 bg-white text-slate-700'}">💳 ${currentLang === 'en' ? 'Card online' : 'Carte en ligne'}</button>
+              </div>
+            </div>` : `
             <div class="p-3 bg-orange-50/70 border border-orange-100 rounded-xl text-xs text-orange-900 flex items-start space-x-2">
               <svg class="w-4 h-4 text-orange-600 mt-0.5 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
-              <span><strong>Paiement au comptoir</strong> : vous réglez directement en espèces ou par carte bancaire lors du retrait de votre commande.</span>
-            </div>
+              <span><strong>${currentLang === 'en' ? 'Pay at pickup' : 'Paiement au comptoir'}</strong> : ${currentLang === 'en' ? 'pay directly by cash or card when collecting your order.' : 'vous réglez directement en espèces ou par carte bancaire lors du retrait de votre commande.'}</span>
+            </div>`}
           </div>
         </div>
 
@@ -793,6 +806,22 @@ export function renderMenuView(container, store, categories, items, supabase, de
       });
     });
 
+    drawer.querySelector('#cust-time-select')?.addEventListener('change', (e) => {
+      const opt = e.target.selectedOptions?.[0];
+      selectedSlotIso = opt?.dataset?.iso || '';
+    });
+    drawer.querySelectorAll('[data-pay-pref]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        selectedPaymentPref = btn.getAttribute('data-pay-pref') || 'at_pickup';
+        renderCartDrawer();
+      });
+    });
+    if (!pickupSlotsLoaded && !store.demo && store.pickup_slots_enabled !== false) {
+      pickupSlotsLoaded = true;
+      supabase.rpc('restaurant_get_pickup_slots', { p_store_id: store.id, p_lang: currentLang })
+        .then(({ data }) => { if (Array.isArray(data) && data.length) { pickupSlots = data; if (isCartOpen) renderCartDrawer(); } })
+        .catch(() => {});
+    }
     drawer.querySelector('#submit-order-btn').addEventListener('click', submitOrder);
   }
 
@@ -838,11 +867,23 @@ export function renderMenuView(container, store, categories, items, supabase, de
         unit_price: line.unit_price,
         notes: line.notes
       }));
-      const submitFn = appliedPromo?.code ? 'restaurant_pickup_submit_promo' : 'restaurant_pickup_submit';
-      const { data: orderData, error } = await supabase.rpc(submitFn, {
-        p_store_id: store.id, p_name: name, p_phone: phone, p_pickup: pickupTime, p_lines: lines,
-        ...(appliedPromo?.code ? { p_promo_code: appliedPromo.code } : {})
-      });
+      let orderData = null, error = null;
+      if (!store.demo) {
+        const resV2 = await supabase.rpc('restaurant_pickup_submit_v2', {
+          p_store_id: store.id, p_name: name, p_phone: phone, p_pickup: pickupTime, p_lines: lines,
+          p_promo_code: appliedPromo?.code || null,
+          p_pickup_slot_at: selectedSlotIso || null,
+          p_payment_preference: selectedPaymentPref || 'at_pickup',
+        });
+        orderData = resV2.data; error = resV2.error;
+      } else {
+        const submitFn = appliedPromo?.code ? 'restaurant_pickup_submit_promo' : 'restaurant_pickup_submit';
+        const res = await supabase.rpc(submitFn, {
+          p_store_id: store.id, p_name: name, p_phone: phone, p_pickup: pickupTime, p_lines: lines,
+          ...(appliedPromo?.code ? { p_promo_code: appliedPromo.code } : {})
+        });
+        orderData = res.data; error = res.error;
+      }
       if (error) throw error;
 
       // Success: clear cart & show confirmation
@@ -854,7 +895,32 @@ export function renderMenuView(container, store, categories, items, supabase, de
       const finalVal = Number(orderData?.total_price ?? Math.max(0, total - Number(appliedPromo?.discount_amount || 0)));
       trackStoreEvent(supabase, store, 'order_complete', finalVal);
       appliedPromo = null; promoInputCode = ''; promoFeedback = '';
-      activeOrder = { ...orderData, customer_name: name, customer_phone: phone, pickup_time: pickupTime };
+      const wantedCard = selectedPaymentPref === 'card_online' && store.online_payments_enabled && !store.demo && orderData?.tracking_token;
+      activeOrder = { ...orderData, customer_name: name, customer_phone: phone, pickup_time: pickupTime, payment_notice: '' };
+      selectedSlotIso = '';
+      selectedPaymentPref = 'at_pickup';
+      if (wantedCard) {
+        try {
+          const fnRes = await supabase.functions.invoke('stripe-checkout', {
+            body: {
+              tracking_token: orderData.tracking_token,
+              success_url: `${location.origin}/?order=${orderData.tracking_token}&paid=1`,
+              cancel_url: `${location.origin}/?order=${orderData.tracking_token}&paid=0`,
+            }
+          });
+          if (fnRes.data?.url) {
+            location.href = fnRes.data.url;
+            return;
+          }
+          activeOrder.payment_notice = currentLang === 'en'
+            ? 'Online payment is currently unavailable — your order is confirmed for pay at pickup.'
+            : 'Le paiement en ligne est temporairement indisponible — votre commande est confirmée avec règlement au retrait.';
+        } catch {
+          activeOrder.payment_notice = currentLang === 'en'
+            ? 'Online payment is currently unavailable — your order is confirmed for pay at pickup.'
+            : 'Le paiement en ligne est temporairement indisponible — votre commande est confirmée avec règlement au retrait.';
+        }
+      }
       listenToOrder(orderData.id);
       renderOrderTrackingModal();
 

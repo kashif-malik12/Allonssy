@@ -1,4 +1,4 @@
-import { createGrowthPanels } from './growth_tools.js?v=growth1';
+import { createGrowthPanels } from './growth_tools.js?v=market1';
 // Shopify-style Advanced Website Design Builder & Theme Customizer.
 // Supports split-screen live preview (Desktop/Tablet/Mobile), reorderable homepage sections,
 // global design tokens (colors, fonts, radii, hero/header/button styles), draft/publish/revert,
@@ -41,7 +41,7 @@ export function createSiteAdmin({
   onOpenMarketing,
   onOpenPos,
 }) {
-  let mode = ['customizer', 'merch', 'pages', 'domains', 'basics', 'hours', 'history'].includes(initialSection)
+  let mode = ['customizer', 'merch', 'ops', 'pages', 'domains', 'basics', 'hours', 'history'].includes(initialSection)
     ? initialSection
     : initialSection === 'design' ? 'customizer' : 'customizer';
   let inspectorTab = 'sections'; // sections | style | presets
@@ -51,6 +51,32 @@ export function createSiteAdmin({
   let statusMsg = null;
   let draft = makeDraft(store);
   const growth = createGrowthPanels({ store, items, supabase, getLang, escapeHtml, demo, onStoreUpdated });
+
+  function renderLaunchChecklist() {
+    const hasLogoOrInfo = Boolean((store.logo_url || store.banner_url) && (store.phone || store.address));
+    const hasHours = Array.isArray(store.opening_hours) && store.opening_hours.some(h => String(h || '').trim().length > 2);
+    const hasMenu = Array.isArray(items) && items.length >= 5;
+    const hasDesign = Boolean(store.website_template_id);
+    const isLive = !store.is_test_mode;
+    const steps = [
+      [hasLogoOrInfo, say('Logo & coordonnées', 'Logo & contact'), 'basics'],
+      [hasHours, say('Horaires d’ouverture', 'Opening hours'), 'hours'],
+      [hasMenu, say(`Carte (${items.length}/5+ plats)`, `Menu (${items.length}/5+ items)`), 'ops'],
+      [hasDesign, say('Design & QR Flyer', 'Design & QR Flyer'), 'customizer'],
+      [isLive, say('Mode réel activé', 'Live mode active'), 'ops'],
+    ];
+    const done = steps.filter(s => s[0]).length;
+    if (done === steps.length) return '';
+    return `<div id="sa-launch-checklist" class="bg-white border border-teal-200 rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-3 mb-3">
+      <div class="min-w-0">
+        <div class="text-xs font-black text-teal-900">🚀 ${say('Checklist de lancement', 'Launch checklist')} · ${done}/${steps.length}</div>
+        <div class="flex flex-wrap gap-1.5 mt-1.5">
+          ${steps.map(([ok, label, target]) => `<button type="button" data-sa-mode="${target}" class="text-[11px] font-bold px-2 py-0.5 rounded-full border ${ok ? 'bg-emerald-50 border-emerald-200 text-emerald-800' : 'bg-slate-50 border-slate-200 text-slate-600 hover:border-teal-400'}">${ok ? '✓' : '○'} ${label}</button>`).join('')}
+        </div>
+      </div>
+      <div class="w-24 h-2 bg-slate-100 rounded-full overflow-hidden shrink-0"><div class="h-full bg-teal-600" style="width:${Math.round((done / steps.length) * 100)}%"></div></div>
+    </div>`;
+  }
 
   function makeDraft(s) {
     const resolved = resolveThemeSettings(s);
@@ -383,6 +409,7 @@ export function createSiteAdmin({
                   ['basics', say('Infos & Médias', 'Basics & Media')],
                   ['hours', say('Horaires & Réseaux', 'Hours & Social')],
                   ['merch', say('Badges & Upsells', 'Badges & Upsells')],
+                  ['ops', say('Créneaux & Import', 'Slots & Import')],
                   ['pages', say('Pages', 'Pages')],
                   ['domains', say('Domaine', 'Domain')],
                   ['history', `${say('Historique', 'History')} (${history.length})`],
@@ -407,7 +434,7 @@ export function createSiteAdmin({
             <div role="status" class="rounded-xl px-4 py-2 text-xs sm:text-sm font-semibold border ${statusMsg.type === 'ok' ? 'bg-emerald-50 border-emerald-200 text-emerald-800' : 'bg-red-50 border-red-200 text-red-800'}">${escapeHtml(statusMsg.text)}</div>
           ` : ''}
 
-          ${mode === 'customizer' ? `
+          ${mode === 'customizer' ? `${renderLaunchChecklist()}` + `
             <div class="grid grid-cols-1 lg:grid-cols-12 gap-3 items-start">
               <!-- Left Inspector Sidebar -->
               <aside class="lg:col-span-4 bg-slate-50 rounded-2xl border border-slate-200 p-3 space-y-3 lg:max-h-[calc(100vh-205px)] lg:overflow-y-auto">
@@ -573,7 +600,7 @@ export function createSiteAdmin({
                 <button type="button" id="sa-save-basics-btn" ${saving ? 'disabled' : ''} class="w-full py-2.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-extrabold">${say('💾 Enregistrer les infos', '💾 Save basic info')}</button>
               </section>
             </div>
-          ` : mode === 'merch' ? growth.renderMerchandising() : mode === 'pages' ? growth.renderPages() : mode === 'domains' ? growth.renderDomains() : mode === 'hours' ? `
+          ` : mode === 'merch' ? renderLaunchChecklist() + growth.renderMerchandising() : mode === 'ops' ? renderLaunchChecklist() + growth.renderOperations() : mode === 'pages' ? growth.renderPages() : mode === 'domains' ? renderLaunchChecklist() + growth.renderDomains() : mode === 'hours' ? `
             <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
               <section class="bg-white rounded-2xl border border-slate-200 p-5 space-y-2">
                 <h3 class="text-sm font-black uppercase text-slate-900 mb-2">${say('Horaires', 'Opening hours')}</h3>
@@ -717,6 +744,7 @@ export function createSiteAdmin({
         };
       });
     } else if (mode === 'merch') growth.bindMerchandising(container, rerender);
+    else if (mode === 'ops') growth.bindOperations(container, rerender);
     else if (mode === 'pages') growth.bindPages(container, rerender);
     else if (mode === 'domains') growth.bindDomains(container, rerender);
     container.querySelectorAll('[data-sa-mode]').forEach(b => b.onclick = () => { mode = b.dataset.saMode; statusMsg = null; rerender(); });

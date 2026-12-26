@@ -147,6 +147,7 @@ async function startDemo(){
 }
 try{
  const {client}=await import('./client.js?v=1');api=client;
+ window.addEventListener('error',e=>{try{api.rpc('report_client_error',{p_source:'professional_web',p_message:String(e.message||'Error').slice(0,500),p_page_url:location.href.slice(0,500),p_store_slug:slug||null,p_severity:'error'}).catch(()=>{});}catch{}});
  const isAdmin=/\/admin\/?$/.test(url.pathname);
  if(isAdmin&&!demo){const {mountProAdmin}=await import('./admin.js?v=shopify1');await mountProAdmin({root,api,slug,en,t,escape});}
  else if(demo)await startDemo();

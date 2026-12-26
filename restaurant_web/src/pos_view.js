@@ -3,7 +3,7 @@ import { byCatalogName, catalogEntriesByName } from './catalog_sort.js';
 
 import { playOrderAlert, playSuccessChime } from './sound.js';
 import { t, getLang, setLang, renderLangSwitch } from './i18n.js';
-import { createSiteAdmin } from './site_admin.js?v=growth1';
+import { createSiteAdmin } from './site_admin.js?v=market1';
 import { createMarketingPortal } from './marketing_portal.js?v=growth1';
 
 export function renderPosView(container, store, categories, items, supabase, demo=false, options={}) {
@@ -785,6 +785,11 @@ export function renderPosView(container, store, categories, items, supabase, dem
         ${isTestMode ? `
           <div class="bg-amber-400 text-slate-950 px-3 py-1.5 text-[11px] sm:text-xs font-black text-center flex items-center justify-center gap-2 shrink-0 border-b border-amber-500">
             <span>🧪 ${currentLang === 'en' ? 'TEST MODE ACTIVE — Not live. Fiscal chain & Z-reports are protected (test orders only).' : 'MODE TEST ACTIF — Ventes simulées. Données fiscales réelles protégées (commandes de test uniquement).'}</span>
+          </div>
+        ` : ''}
+        ${(!isOnline || offlinePendingCount > 0) ? `
+          <div class="bg-rose-600 text-white px-3 py-1.5 text-[11px] font-black text-center flex items-center justify-center gap-2 shrink-0">
+            <span>${!isOnline ? (currentLang === 'en' ? '⚠ OFFLINE — Tickets are safely queued locally and will auto-sync when reconnected.' : '⚠ HORS LIGNE — Les tickets sont sauvegardés localement et seront synchronisés au retour réseau.') : (currentLang === 'en' ? `↻ Syncing ${offlinePendingCount} queued offline ticket(s)...` : `↻ Synchronisation de ${offlinePendingCount} ticket(s) hors ligne...`)}</span>
           </div>
         ` : ''}
 
@@ -2391,6 +2396,32 @@ export function renderPosView(container, store, categories, items, supabase, dem
       }
 
     } catch (err) {
+      const isNetErr = !navigator.onLine || /fetch|network|timeout/i.test(String(err?.message || ''));
+      if (isNetErr && !demo) {
+        const queuedOrder = {
+          store_id: store.id, customer_name: counterCustomerName || 'Comptoir', customer_phone: null,
+          order_type: 'counter', pickup_time: 'Immédiat', status: 'completed', payment_method: paymentMethod,
+          payment_status: 'paid', subtotal_price: subtotal,
+          discount_name: activeTicketDiscount && discountAmount > 0 ? activeTicketDiscount.name : null,
+          discount_type: activeTicketDiscount && discountAmount > 0 ? activeTicketDiscount.discount_type : null,
+          discount_value: activeTicketDiscount && discountAmount > 0 ? Number(activeTicketDiscount.value) : 0,
+          discount_amount: discountAmount, total_price: total, is_test: isTestMode,
+          ...(supabase.codePreview ? {} : { staff_id: currentStaff ? currentStaff.id : null }),
+          staff_name: currentStaff ? currentStaff.name : 'Caissier'
+        };
+        const queuedItems = counterTicket.map(line => ({
+          item_name: line.name, selected_size: line.selected_size, selected_secondary: line.selected_secondary || null,
+          selected_sauce: line.selected_sauce, selected_extras: line.selected_extras || [],
+          selected_options: line.selected_options || [], quantity: line.quantity,
+          unit_price: line.unit_price, total_price: line.unit_price * line.quantity, notes: line.notes || null
+        }));
+        const q = readOfflineQueue(); q.push({ order: queuedOrder, items: queuedItems, saved_at: new Date().toISOString() });
+        writeOfflineQueue(q); offlinePendingCount = q.length;
+        counterTicket = []; counterSelectedMethod = null; counterCustomerName = ''; activeTicketDiscount = null;
+        renderPosScreen();
+        alert(currentLang === 'en' ? 'Connection lost — ticket saved offline and will sync automatically when back online.' : 'Connexion perdue — ticket sauvegardé hors ligne et synchronisé automatiquement dès le retour réseau.');
+        return;
+      }
       console.error('Counter checkout error:', err);
       alert(`Erreur lors de la validation du ticket : ${err?.message || 'Erreur inconnue'}`);
     } finally {
@@ -5143,7 +5174,7 @@ export function renderPosView(container, store, categories, items, supabase, dem
                 </div>
                 <div class="text-right">
                   <span class="font-bold text-slate-900">Pour TRADISTER SAS</span>
-                  <div class="text-[9px] text-emerald-600 font-bold mt-0.5">✓ Certificat Éditeur Scellé</div>
+                  <div class="text-[9px] text-amber-700 font-bold mt-0.5">ℹ Journal SHA-256 · Certification tierce NF525/LNE à vérifier avant usage fiscal principal</div>
                 </div>
               </div>
             </div>
