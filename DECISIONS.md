@@ -79,3 +79,7 @@ Compared the neighbourhood landing page, three-phase marketing plan, Flutter rou
   - Deployed `professional_web/{site,admin}.js` with `#quote` live quote/booking form, trust badges, `Devis & RDV` inbox, and printable PDF `Devis / Facture` generator.
   - Added Flutter **Polls (`Sondages`)** 3rd tab on `LocalHubScreen`, **Saved Search Alerts** (`/search-alerts`), **Free / Giveaway (`Gratuit / Don`)** marketplace filter, **Safe Public Meetup** chat presets, and **Gig Reviews UI** on `gig_detail_screen.dart`.
   - Added `scripts/generate_weekend_guide.py` (Fri `08:00 UTC`), `scripts/match_search_alerts.py` (`*/10`), `scripts/dispatch_pro_lead_alerts.py` (`*/5`), and `.github/workflows/ci.yml`. All drills, `node --check`, `flutter analyze`, and `flutter test` (`40/40`) passed.
+- **Live Release `1.3.5+13` (Flutter Web + Google Play Production, `2026-12-26`):**
+  - Built and deployed **Flutter Web `1.3.5+13`** to `https://app.allonssy.com/` (preserved `restaurant_web/`, `professional_web/`, `merchants/`, `weekend_guide.json`, cron HTML); verified live `version.json` (`1.3.5` / `13`), `app_version.json`, `9/9` health checks, and `0` console/page errors in headless Chrome.
+  - Built signed Android release bundle (`app-release.aab`, `152.4 MB`) and committed **`1.3.5 (versionCode=13)`** with FR/EN release notes to **Google Play Console `production` track** (edit `07133518195745228288`). Temporary signing files removed from `app/android/` automatically.
+  - iOS remains `1.3.2+10` until signed/uploaded via `.github/workflows/ios_build.yml`.
