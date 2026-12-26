@@ -297,6 +297,7 @@ class _OfferChatScreenState extends State<OfferChatScreen> {
         l10n.tr('preset_available_week'),
         l10n.tr('preset_quote'),
         l10n.tr('preset_meetup'),
+        l10n.tr('preset_safe_meetup_station'),
         l10n.tr('preset_available'),
       ];
     } else {
@@ -305,6 +306,8 @@ class _OfferChatScreenState extends State<OfferChatScreen> {
         l10n.tr('preset_best_price'),
         l10n.tr('preset_more_photos'),
         l10n.tr('preset_meetup'),
+        l10n.tr('preset_safe_meetup_station'),
+        l10n.tr('preset_safe_meetup_hall'),
       ];
     }
 

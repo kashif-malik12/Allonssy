@@ -35,6 +35,7 @@ class _MarketplaceScreenState extends State<MarketplaceScreen> {
   bool _hideSold = false;
   bool _onlySaved = false;
   bool _onlyPriceDrop = false;
+  bool _onlyFree = false;
   String _selectedSource = 'all';
   final TextEditingController _searchCtrl = TextEditingController();
 
@@ -64,6 +65,7 @@ class _MarketplaceScreenState extends State<MarketplaceScreen> {
     if (_hideSold) count++;
     if (_onlySaved) count++;
     if (_onlyPriceDrop) count++;
+    if (_onlyFree) count++;
     if (_selectedSource != 'all') count++;
     return count;
   }
@@ -290,6 +292,10 @@ class _MarketplaceScreenState extends State<MarketplaceScreen> {
 
     if (_onlyPriceDrop) {
       items = items.where((p) => p.hasDiscount).toList();
+    }
+
+    if (_onlyFree) {
+      items = items.where((p) => (p.marketPrice ?? -1) == 0).toList();
     }
 
     _sortItems(items);
@@ -586,6 +592,7 @@ class _MarketplaceScreenState extends State<MarketplaceScreen> {
                         _hideSold = false;
                         _onlySaved = false;
                         _onlyPriceDrop = false;
+                        _onlyFree = false;
                         _selectedSource = 'all';
                       });
                       _load();
@@ -765,6 +772,25 @@ class _MarketplaceScreenState extends State<MarketplaceScreen> {
                                   Text(l10n.tr('price_drop_only')),
                                 ],
                               ),
+                            ),
+                            InkWell(
+                              onTap: () => setState(() => _onlyFree = !_onlyFree),
+                              borderRadius: BorderRadius.circular(8),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Checkbox(
+                                    value: _onlyFree,
+                                    onChanged: (v) => setState(() => _onlyFree = v ?? false),
+                                  ),
+                                  Text(l10n.tr('free_giveaway_only')),
+                                ],
+                              ),
+                            ),
+                            ActionChip(
+                              avatar: const Icon(Icons.notifications_active_outlined, size: 16),
+                              label: Text(l10n.tr('search_alerts_title')),
+                              onPressed: () => context.push('/search-alerts'),
                             ),
                           ],
                         ),

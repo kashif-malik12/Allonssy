@@ -34,16 +34,21 @@ class _LocalHubScreenState extends State<LocalHubScreen>
 
   List<Map<String, dynamic>> _alerts = [];
   List<Map<String, dynamic>> _events = [];
+  List<Map<String, dynamic>> _polls = [];
+  Map<String, String> _myVotes = {};
   Set<String> _myRsvps = {};
 
   @override
   void initState() {
     super.initState();
     _tabs = TabController(
-      length: 2,
+      length: 3,
       vsync: this,
-      initialIndex: widget.initialTab.clamp(0, 1),
+      initialIndex: widget.initialTab.clamp(0, 2),
     );
+    _tabs.addListener(() {
+      if (mounted) setState(() {});
+    });
     _load();
   }
 
@@ -71,23 +76,34 @@ class _LocalHubScreenState extends State<LocalHubScreen>
           .select('id, category, city, venue, title, description, starts_at, ends_at, is_free, rsvp_count')
           .eq('status', 'published')
           .gte('starts_at', DateTime.now().subtract(const Duration(hours: 6)).toUtc().toIso8601String());
+      var pollsQuery = _db
+          .from('local_polls')
+          .select('id, question, city, topic, expires_at, local_poll_options(id, label, vote_count, sort_order)')
+          .gt('expires_at', DateTime.now().toUtc().toIso8601String());
 
       if (_selectedCity != 'ALL') {
         alertsQuery = alertsQuery.eq('city', _selectedCity);
         eventsQuery = eventsQuery.eq('city', _selectedCity);
+        pollsQuery = pollsQuery.eq('city', _selectedCity);
       }
 
       final alertsFuture = alertsQuery.order('created_at', ascending: false).limit(50);
       final eventsFuture = eventsQuery.order('starts_at', ascending: true).limit(50);
+      final pollsFuture = pollsQuery.order('created_at', ascending: false).limit(30);
       final uid = _db.auth.currentUser?.id;
       final rsvpFuture = uid == null
           ? Future.value(<dynamic>[])
           : _db.from('local_event_rsvps').select('event_id').eq('user_id', uid);
+      final votesFuture = uid == null
+          ? Future.value(<dynamic>[])
+          : _db.from('local_poll_votes').select('poll_id, option_id').eq('user_id', uid);
 
       final results = await Future.wait<dynamic>([
         alertsFuture,
         eventsFuture,
         rsvpFuture,
+        pollsFuture,
+        votesFuture,
       ]);
 
       if (!mounted) return;
@@ -101,6 +117,14 @@ class _LocalHubScreenState extends State<LocalHubScreen>
         _myRsvps = {
           for (final r in (results[2] as List))
             if (r is Map && r['event_id'] != null) r['event_id'].toString(),
+        };
+        _polls = List<Map<String, dynamic>>.from(
+          (results[3] as List).map((e) => Map<String, dynamic>.from(e as Map)),
+        );
+        _myVotes = {
+          for (final v in (results[4] as List))
+            if (v is Map && v['poll_id'] != null && v['option_id'] != null)
+              v['poll_id'].toString(): v['option_id'].toString(),
         };
         _loading = false;
       });
@@ -481,14 +505,27 @@ class _LocalHubScreenState extends State<LocalHubScreen>
           tabs: [
             Tab(icon: const Icon(Icons.campaign_outlined, size: 18), text: l10n.tr('local_hub_alerts')),
             Tab(icon: const Icon(Icons.event_outlined, size: 18), text: l10n.tr('local_hub_events')),
+            Tab(icon: const Icon(Icons.poll_outlined, size: 18), text: l10n.tr('local_hub_polls')),
           ],
         ),
       ),
       floatingActionButton: FloatingActionButton.extended(
-        onPressed: () => _tabs.index == 0 ? _openCreateAlertSheet() : _openCreateEventSheet(),
+        onPressed: () {
+          if (_tabs.index == 0) {
+            _openCreateAlertSheet();
+          } else if (_tabs.index == 1) {
+            _openCreateEventSheet();
+          } else {
+            _openCreatePollSheet();
+          }
+        },
         icon: const Icon(Icons.add),
         label: Text(
-          _tabs.index == 0 ? l10n.tr('local_hub_new_alert') : l10n.tr('local_hub_new_event'),
+          _tabs.index == 0
+              ? l10n.tr('local_hub_new_alert')
+              : _tabs.index == 1
+                  ? l10n.tr('local_hub_new_event')
+                  : l10n.tr('local_hub_new_poll'),
         ),
       ),
       body: Column(
@@ -524,6 +561,7 @@ class _LocalHubScreenState extends State<LocalHubScreen>
                         children: [
                           _buildAlertsList(l10n),
                           _buildEventsList(l10n),
+                          _buildPollsList(l10n),
                         ],
                       ),
           ),
@@ -608,6 +646,245 @@ class _LocalHubScreenState extends State<LocalHubScreen>
                       style: Theme.of(ctx).textTheme.labelSmall?.copyWith(color: Colors.grey.shade600),
                     ),
                   ],
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  Future<void> _votePoll(String pollId, String optionId) async {
+    if (!_isSignedIn) {
+      _promptSignIn();
+      return;
+    }
+    try {
+      final res = await _db.rpc(
+        'vote_local_poll',
+        params: {'p_poll_id': pollId, 'p_option_id': optionId},
+      );
+      if (!mounted || res is! Map) return;
+      setState(() {
+        _myVotes[pollId] = optionId;
+        final idx = _polls.indexWhere((p) => p['id'].toString() == pollId);
+        if (idx != -1 && res['options'] is List) {
+          _polls[idx] = {..._polls[idx], 'local_poll_options': res['options']};
+        }
+      });
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString())));
+    }
+  }
+
+  Future<void> _openCreatePollSheet() async {
+    if (!_isSignedIn) {
+      _promptSignIn();
+      return;
+    }
+    final l10n = context.l10n;
+    String city = _selectedCity == 'ALL' ? 'Évry-Courcouronnes' : _selectedCity;
+    String topic = 'general';
+    final qCtrl = TextEditingController();
+    final optsCtrl = TextEditingController();
+    bool saving = false;
+
+    final saved = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheet) => Padding(
+          padding: EdgeInsets.fromLTRB(16, 8, 16, MediaQuery.of(ctx).viewInsets.bottom + 20),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  l10n.tr('local_hub_post_poll'),
+                  style: Theme.of(ctx).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800),
+                ),
+                const SizedBox(height: 12),
+                DropdownButtonFormField<String>(
+                  initialValue: city,
+                  decoration: InputDecoration(labelText: l10n.tr('city')),
+                  items: _cities.where((c) => c != 'ALL').map((c) => DropdownMenuItem(value: c, child: Text(c))).toList(),
+                  onChanged: (v) => setSheet(() => city = v ?? city),
+                ),
+                const SizedBox(height: 10),
+                DropdownButtonFormField<String>(
+                  initialValue: topic,
+                  decoration: InputDecoration(labelText: l10n.tr('category')),
+                  items: const ['general', 'parents', 'sport', 'students', 'residence']
+                      .map((t) => DropdownMenuItem(value: t, child: Text(t.toUpperCase())))
+                      .toList(),
+                  onChanged: (v) => setSheet(() => topic = v ?? topic),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: qCtrl,
+                  maxLength: 200,
+                  decoration: InputDecoration(labelText: l10n.tr('poll_question')),
+                ),
+                TextField(
+                  controller: optsCtrl,
+                  maxLines: 4,
+                  decoration: InputDecoration(labelText: l10n.tr('poll_options_hint')),
+                ),
+                const SizedBox(height: 12),
+                FilledButton(
+                  onPressed: saving
+                      ? null
+                      : () async {
+                          final q = qCtrl.text.trim();
+                          final opts = optsCtrl.text
+                              .split('\n')
+                              .map((s) => s.trim())
+                              .where((s) => s.isNotEmpty)
+                              .take(6)
+                              .toList();
+                          if (q.length < 5 || opts.length < 2) return;
+                          setSheet(() => saving = true);
+                          try {
+                            await _db.rpc('create_local_poll', params: {
+                              'p_question': q,
+                              'p_city': city,
+                              'p_topic': topic,
+                              'p_options': opts,
+                            });
+                            if (ctx.mounted) Navigator.pop(ctx, true);
+                          } catch (e) {
+                            setSheet(() => saving = false);
+                            if (ctx.mounted) {
+                              ScaffoldMessenger.of(ctx).showSnackBar(SnackBar(content: Text(e.toString())));
+                            }
+                          }
+                        },
+                  child: Text(saving ? '...' : l10n.tr('publish')),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    qCtrl.dispose();
+    optsCtrl.dispose();
+    if (saved == true) _load();
+  }
+
+  Widget _buildPollsList(AppLocalizations l10n) {
+    if (_polls.isEmpty) {
+      return RefreshIndicator(
+        onRefresh: _load,
+        child: ListView(
+          padding: const EdgeInsets.all(28),
+          children: [
+            const Icon(Icons.poll_outlined, size: 48, color: Colors.teal),
+            const SizedBox(height: 12),
+            Text(
+              l10n.tr('local_hub_no_polls'),
+              textAlign: TextAlign.center,
+              style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              l10n.tr('local_hub_no_polls_sub'),
+              textAlign: TextAlign.center,
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+          ],
+        ),
+      );
+    }
+    return RefreshIndicator(
+      onRefresh: _load,
+      child: ListView.separated(
+        padding: const EdgeInsets.fromLTRB(12, 8, 12, 92),
+        itemCount: _polls.length,
+        separatorBuilder: (_, _) => const SizedBox(height: 10),
+        itemBuilder: (ctx, i) {
+          final p = _polls[i];
+          final pollId = p['id'].toString();
+          final rawOpts = List<Map<String, dynamic>>.from(
+            ((p['local_poll_options'] as List?) ?? []).map((o) => Map<String, dynamic>.from(o as Map)),
+          )..sort((a, b) => ((a['sort_order'] as num?) ?? 0).compareTo((b['sort_order'] as num?) ?? 0));
+          final totalVotes = rawOpts.fold<int>(0, (sum, o) => sum + ((o['vote_count'] as num?)?.toInt() ?? 0));
+          final chosen = _myVotes[pollId];
+          return Card(
+            margin: EdgeInsets.zero,
+            child: Padding(
+              padding: const EdgeInsets.all(14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Chip(
+                        visualDensity: VisualDensity.compact,
+                        label: Text((p['topic'] ?? 'general').toString().toUpperCase()),
+                      ),
+                      const Spacer(),
+                      Text((p['city'] ?? '').toString(), style: Theme.of(ctx).textTheme.labelSmall),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    (p['question'] ?? '').toString(),
+                    style: Theme.of(ctx).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w800),
+                  ),
+                  const SizedBox(height: 10),
+                  ...rawOpts.map((opt) {
+                    final oid = opt['id'].toString();
+                    final vc = (opt['vote_count'] as num?)?.toInt() ?? 0;
+                    final pct = totalVotes > 0 ? vc / totalVotes : 0.0;
+                    final selected = chosen == oid;
+                    return Padding(
+                      padding: const EdgeInsets.only(bottom: 8),
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(10),
+                        onTap: () => _votePoll(pollId, oid),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(
+                              color: selected ? Colors.teal : Colors.grey.shade300,
+                              width: selected ? 1.8 : 1,
+                            ),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: Text(
+                                      (opt['label'] ?? '').toString(),
+                                      style: TextStyle(fontWeight: selected ? FontWeight.w800 : FontWeight.w600),
+                                    ),
+                                  ),
+                                  if (chosen != null)
+                                    Text('${(pct * 100).round()}%', style: const TextStyle(fontWeight: FontWeight.w700)),
+                                ],
+                              ),
+                              if (chosen != null) ...[
+                                const SizedBox(height: 5),
+                                LinearProgressIndicator(value: pct, minHeight: 5),
+                              ],
+                            ],
+                          ),
+                        ),
+                      ),
+                    );
+                  }),
+                  Text(
+                    '$totalVotes ${l10n.tr('poll_votes')}',
+                    style: Theme.of(ctx).textTheme.labelSmall?.copyWith(color: Colors.grey.shade600),
+                  ),
                 ],
               ),
             ),

@@ -44,6 +44,7 @@ import '../screens/food_ad_detail_screen.dart';
 import '../screens/foods_screen.dart';
 import '../screens/restaurants_screen.dart';
 import '../screens/local_hub_screen.dart';
+import '../screens/search_alerts_screen.dart';
 import '../screens/businesses_screen.dart';
 import '../screens/feedback_screen.dart';
 import '../widgets/main_shell.dart';
@@ -115,6 +116,7 @@ final appRouterProvider = Provider<GoRouter>((ref) {
           path.startsWith('/gigs/service/') ||
           path == '/restaurants' ||
           path == '/local-hub' ||
+          path == '/search-alerts' ||
           path == '/businesses' ||
           path == '/foods' ||
           path.startsWith('/foods/') ||
@@ -384,6 +386,11 @@ final appRouterProvider = Provider<GoRouter>((ref) {
           final tab = int.tryParse(state.uri.queryParameters['tab'] ?? '') ?? 0;
           return LocalHubScreen(initialTab: tab);
         },
+      ),
+
+      GoRoute(
+        path: '/search-alerts',
+        builder: (context, state) => const SearchAlertsScreen(),
       ),
 
       GoRoute(
