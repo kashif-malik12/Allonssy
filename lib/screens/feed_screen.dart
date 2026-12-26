@@ -1478,6 +1478,11 @@ class _FeedScreenState extends State<FeedScreen> with WidgetsBindingObserver {
                   label: l10n.tr('restaurants'),
                   onPressed: () => context.push('/restaurants'),
                 ),
+                _buildQuickLinkButton(
+                  icon: Icons.campaign_outlined,
+                  label: l10n.tr('local_hub_title'),
+                  onPressed: () => context.push('/local-hub'),
+                ),
               ],
             ),
           ],
