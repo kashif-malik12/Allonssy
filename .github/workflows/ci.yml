@@ -1,0 +1,36 @@
+name: Allonssy CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  js-syntax:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Check JS syntax (restaurant_web & professional_web)
+        run: |
+          set -e
+          for f in restaurant_web/src/*.js professional_web/*.js; do
+            node --check "$f"
+          done
+
+  flutter-checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+      - name: Install dependencies
+        run: flutter pub get
+      - name: Run Flutter tests
+        run: flutter test
+      - name: Analyze changed Dart code
+        run: flutter analyze --no-fatal-infos lib/screens/local_hub_screen.dart lib/screens/search_alerts_screen.dart lib/screens/gig_detail_screen.dart
