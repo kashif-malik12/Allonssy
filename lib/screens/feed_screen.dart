@@ -2991,8 +2991,8 @@ class _FeedScreenState extends State<FeedScreen> with WidgetsBindingObserver {
   List<(String, String)> get _quickFilterOptions {
     return [
       ('all', context.l10n.tr('all')),
-      ('neighbours', 'Voisins'),
-      ('news', 'Actu'),
+      ('neighbours', context.l10n.tr('neighbours')),
+      ('news', context.l10n.tr('news')),
       if (_marketplaceEnabled) ('marketplace', context.l10n.tr('marketplace')),
       if (_gigsEnabled) ('gigs', context.l10n.tr('gigs')),
       if (_foodAdsEnabled) ('food', context.l10n.tr('foods')),

@@ -426,7 +426,7 @@ class _HeaderRow extends StatelessWidget {
                           Icon(Icons.newspaper_rounded, size: 11, color: Colors.blueGrey.shade700),
                           const SizedBox(width: 3),
                           Text(
-                            'ACTU',
+                            context.l10n.tr('badge_news'),
                             style: TextStyle(
                               fontSize: 10,
                               fontWeight: FontWeight.w800,
@@ -446,7 +446,7 @@ class _HeaderRow extends StatelessWidget {
                         border: Border.all(color: Colors.amber.shade300),
                       ),
                       child: Text(
-                        'VOISIN',
+                        context.l10n.tr('badge_neighbour'),
                         style: TextStyle(
                           fontSize: 10,
                           fontWeight: FontWeight.w800,

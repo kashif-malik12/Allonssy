@@ -35,13 +35,13 @@ void main() {
       );
       expect(
         l10n.tr('explore_nearby_local_professionals'),
-        'Explorez les professionnels locaux a proximite.',
+        'Explorez les professionnels locaux à proximité.',
       );
-      expect(l10n.tr('business_main_category'), 'Categorie principale');
-      expect(l10n.tr('business_subcategory'), 'Sous-categorie');
-      expect(l10n.tr('all_subcategories'), 'Toutes les sous-categories');
+      expect(l10n.tr('business_main_category'), 'Catégorie principale');
+      expect(l10n.tr('business_subcategory'), 'Sous-catégorie');
+      expect(l10n.tr('all_subcategories'), 'Toutes les sous-catégories');
       expect(l10n.tr('shareable'), 'Partageable');
-      expect(l10n.tr('share_followers'), 'Partage : Abonnes');
+      expect(l10n.tr('share_followers'), 'Partage : Abonnés');
       expect(l10n.tr('share_connections'), 'Partage : Relations');
     });
 
@@ -165,7 +165,7 @@ void main() {
 
       final fr = AppLocalizations(const Locale('fr'));
       expect(fr.tr('available'), 'Disponible');
-      expect(fr.tr('reserved'), 'Reserve');
+      expect(fr.tr('reserved'), 'Réservé');
       expect(fr.tr('sold'), 'Vendu');
       expect(fr.tr('item_status'), 'Statut');
       expect(fr.tr('item_sold'), 'Article vendu');
@@ -183,13 +183,13 @@ void main() {
       expect(en.tr('saved'), 'Saved');
 
       final fr = AppLocalizations(const Locale('fr'));
-      expect(fr.tr('saved_listings'), 'Annonces enregistrees');
-      expect(fr.tr('save_listing'), "Enregistrer l'annonce");
+      expect(fr.tr('saved_listings'), 'Annonces enregistrées');
+      expect(fr.tr('save_listing'), 'Enregistrer l’annonce');
       expect(fr.tr('remove_saved'), 'Retirer des favoris');
-      expect(fr.tr('listing_saved'), 'Annonce enregistree');
-      expect(fr.tr('listing_unsaved'), 'Annonce retiree des favoris');
-      expect(fr.tr('no_saved_listings'), 'Aucune annonce enregistree');
-      expect(fr.tr('saved'), 'Enregistre');
+      expect(fr.tr('listing_saved'), 'Annonce enregistrée');
+      expect(fr.tr('listing_unsaved'), 'Annonce retirée des favoris');
+      expect(fr.tr('no_saved_listings'), 'Aucune annonce enregistrée');
+      expect(fr.tr('saved'), 'Enregistré');
     });
 
     test('Network source filter and trust badges localization in English and French', () {
@@ -208,9 +208,9 @@ void main() {
       expect(fr.tr('all_listings'), 'Toutes les annonces');
       expect(fr.tr('from_network'), 'Abonnements & Relations');
       expect(fr.tr('from_connections_only'), 'Relations uniquement');
-      expect(fr.tr('connected_badge'), 'Connecte');
+      expect(fr.tr('connected_badge'), 'Connecté');
       expect(fr.tr('following_badge'), 'Suivi');
-      expect(fr.tr('no_network_listings'), 'Aucune annonce de votre reseau pour le moment');
+      expect(fr.tr('no_network_listings'), 'Aucune annonce de votre réseau pour le moment');
       expect(fr.tr('view_all_listings'), 'Voir toutes les annonces');
     });
 
@@ -280,12 +280,12 @@ void main() {
       expect(en.tr('no_saved_gigs'), 'No saved gigs yet');
 
       final fr = AppLocalizations(const Locale('fr'));
-      expect(fr.tr('saved_gigs'), 'Services enregistres');
+      expect(fr.tr('saved_gigs'), 'Services enregistrés');
       expect(fr.tr('save_gig'), 'Enregistrer le service');
-      expect(fr.tr('remove_saved_gig'), 'Retirer des services enregistres');
-      expect(fr.tr('gig_saved'), 'Service enregistre');
-      expect(fr.tr('gig_unsaved'), 'Service retire des favoris');
-      expect(fr.tr('no_saved_gigs'), 'Aucun service enregistre');
+      expect(fr.tr('remove_saved_gig'), 'Retirer des services enregistrés');
+      expect(fr.tr('gig_saved'), 'Service enregistré');
+      expect(fr.tr('gig_unsaved'), 'Service retiré des favoris');
+      expect(fr.tr('no_saved_gigs'), 'Aucun service enregistré');
     });
 
     test('Favorite local businesses & restaurants localization in English and French', () {
@@ -302,8 +302,8 @@ void main() {
       expect(fr.tr('favorite_businesses'), 'Lieux favoris');
       expect(fr.tr('add_favorite'), 'Ajouter aux favoris');
       expect(fr.tr('remove_favorite'), 'Retirer des favoris');
-      expect(fr.tr('business_favorited'), 'Ajoute aux favoris');
-      expect(fr.tr('business_unfavorited'), 'Retire des favoris');
+      expect(fr.tr('business_favorited'), 'Ajouté aux favoris');
+      expect(fr.tr('business_unfavorited'), 'Retiré des favoris');
       expect(fr.tr('favorites_only'), 'Favoris uniquement');
       expect(fr.tr('no_favorites'), 'Aucun favori pour le moment');
     });
@@ -319,16 +319,16 @@ void main() {
       expect(itemConditionLabel('fair', en), 'Fair condition');
       expect(itemConditionLabel('parts', en), 'For parts / not working');
 
-      expect(itemConditionLabel('new', fr), 'Neuf avec etiquette');
-      expect(itemConditionLabel('like_new', fr), 'Tres bon etat');
-      expect(itemConditionLabel('good', fr), 'Bon etat');
-      expect(itemConditionLabel('fair', fr), 'Etat satisfaisant');
-      expect(itemConditionLabel('parts', fr), 'Pour pieces');
+      expect(itemConditionLabel('new', fr), 'Neuf avec étiquette');
+      expect(itemConditionLabel('like_new', fr), 'Très bon état');
+      expect(itemConditionLabel('good', fr), 'Bon état');
+      expect(itemConditionLabel('fair', fr), 'État satisfaisant');
+      expect(itemConditionLabel('parts', fr), 'Pour pièces');
 
       expect(en.tr('item_condition'), 'Condition');
       expect(en.tr('all_conditions'), 'All conditions');
-      expect(fr.tr('item_condition'), 'Etat de l article');
-      expect(fr.tr('all_conditions'), 'Tous les etats');
+      expect(fr.tr('item_condition'), 'État de l’article');
+      expect(fr.tr('all_conditions'), 'Tous les états');
 
       // Post model item_condition parsing
       final postWithCondition = Post.fromMap({
@@ -366,8 +366,8 @@ void main() {
       expect(fr.tr('preset_available'), 'Est-ce toujours disponible ?');
       expect(fr.tr('preset_best_price'), 'Quel est votre dernier prix ?');
       expect(fr.tr('preset_more_photos'), 'Puis-je avoir plus de photos ?');
-      expect(fr.tr('preset_meetup'), 'Quand et ou peut-on se rencontrer ?');
-      expect(fr.tr('preset_available_week'), 'Etes-vous disponible cette semaine ?');
+      expect(fr.tr('preset_meetup'), 'Quand et où peut-on se rencontrer ?');
+      expect(fr.tr('preset_available_week'), 'Êtes-vous disponible cette semaine ?');
       expect(fr.tr('preset_quote'), 'Pouvez-vous me faire un devis ?');
     });
 

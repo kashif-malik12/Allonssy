@@ -1,11 +1,11 @@
 {
   "android": {
-    "latest_version": "1.3.4",
-    "latest_build": 12,
+    "latest_version": "1.3.5",
+    "latest_build": 13,
     "min_build": 9,
     "store_url": "https://play.google.com/store/apps/details?id=com.allonssy.app",
-    "notes_fr": "Nouvelle version 1.3.4 disponible : Mes sites & marketing, 4 designs personnalisables, portail marketing avec QR Code et accès direct à votre caisse POS !",
-    "notes_en": "New version 1.3.4 available: My websites & marketing hub, 4 switchable designs, marketing portal with QR flyer, and direct POS access!"
+    "notes_fr": "Nouvelle version 1.3.5 : badges Voisins & Actu, filtres rapides, notifications contextuelles, créneaux de retrait, suivi en direct et performances améliorées !",
+    "notes_en": "New version 1.3.5: Neighbours & News badges, quick filters, contextual notifications, pickup time slots, live order tracking, and faster performance!"
   },
   "ios": {
     "latest_version": "1.3.2",
@@ -16,11 +16,11 @@
     "notes_en": "New version available: Improved local Reels and performance upgrades."
   },
   "web": {
-    "latest_version": "1.3.4",
-    "latest_build": 12,
+    "latest_version": "1.3.5",
+    "latest_build": 13,
     "min_build": 9,
     "store_url": "https://app.allonssy.com/",
-    "notes_fr": "Nouvelle version 1.3.4 : Portail Admin & Marketing pour vos sites, 4 designs personnalisables et accès direct à votre caisse POS !",
-    "notes_en": "New version 1.3.4: Owner Website Admin & Marketing Portal, 4 switchable designs, and direct POS access!"
+    "notes_fr": "Nouvelle version 1.3.5 : badges Voisins & Actu, créneaux de retrait, suivi en direct, checklist de lancement et consentement cookies CNIL !",
+    "notes_en": "New version 1.3.5: Neighbours & News badges, pickup time slots, live tracking, launch checklist, and CNIL cookie consent!"
   }
 }
