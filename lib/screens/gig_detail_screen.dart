@@ -39,6 +39,7 @@ class _GigDetailScreenState extends State<GigDetailScreen> {
   String? _error;
   Post? _post;
   List<Map<String, dynamic>> _qaComments = [];
+  List<Map<String, dynamic>> _reviews = [];
   bool _qaLoading = false;
   bool _qaSending = false;
   String? _replyToCommentId;
@@ -118,6 +119,7 @@ class _GigDetailScreenState extends State<GigDetailScreen> {
         _isSaved = isSaved;
       });
       await _loadQa();
+      await _loadReviews();
     } catch (e) {
       if (!mounted) return;
       setState(() => _error = e.toString());
@@ -203,6 +205,7 @@ class _GigDetailScreenState extends State<GigDetailScreen> {
         _replyToUserId = null;
       });
       await _loadQa();
+      await _loadReviews();
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -308,7 +311,158 @@ class _GigDetailScreenState extends State<GigDetailScreen> {
             ),
           ),
         ],
+        const SizedBox(height: 24),
+        _buildReviewsSection(p),
       ],
+    );
+  }
+
+  Future<void> _loadReviews() async {
+    try {
+      final rows = await Supabase.instance.client
+          .from('gig_reviews')
+          .select('id, rating, comment, created_at')
+          .eq('post_id', widget.postId)
+          .order('created_at', ascending: false)
+          .limit(20);
+      if (!mounted) return;
+      setState(() {
+        _reviews = List<Map<String, dynamic>>.from(
+          (rows as List).map((e) => Map<String, dynamic>.from(e as Map)),
+        );
+      });
+    } catch (_) {}
+  }
+
+  Future<void> _openReviewSheet(Post p) async {
+    final uid = Supabase.instance.client.auth.currentUser?.id;
+    if (uid == null) {
+      context.push('/login');
+      return;
+    }
+    int rating = 5;
+    final ctrl = TextEditingController();
+    bool saving = false;
+    final saved = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheet) => Padding(
+          padding: EdgeInsets.fromLTRB(16, 8, 16, MediaQuery.of(ctx).viewInsets.bottom + 20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Text('Avis / Review', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
+              const SizedBox(height: 8),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: List.generate(5, (i) {
+                  final star = i + 1;
+                  return IconButton(
+                    icon: Icon(
+                      star <= rating ? Icons.star_rounded : Icons.star_outline_rounded,
+                      color: Colors.amber.shade700,
+                      size: 32,
+                    ),
+                    onPressed: () => setSheet(() => rating = star),
+                  );
+                }),
+              ),
+              TextField(
+                controller: ctrl,
+                maxLines: 3,
+                maxLength: 800,
+                decoration: const InputDecoration(labelText: 'Commentaire / Comment'),
+              ),
+              const SizedBox(height: 10),
+              FilledButton(
+                onPressed: saving
+                    ? null
+                    : () async {
+                        setSheet(() => saving = true);
+                        try {
+                          await Supabase.instance.client.rpc('submit_gig_review', params: {
+                            'p_post_id': p.id,
+                            'p_rating': rating,
+                            'p_comment': ctrl.text.trim(),
+                          });
+                          if (ctx.mounted) Navigator.pop(ctx, true);
+                        } catch (e) {
+                          setSheet(() => saving = false);
+                          if (ctx.mounted) {
+                            ScaffoldMessenger.of(ctx).showSnackBar(SnackBar(content: Text(e.toString())));
+                          }
+                        }
+                      },
+                child: Text(saving ? '...' : 'Envoyer / Submit'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    ctrl.dispose();
+    if (saved == true) _loadReviews();
+  }
+
+  Widget _buildReviewsSection(Post p) {
+    final myId = Supabase.instance.client.auth.currentUser?.id;
+    final canReview = myId != null && myId != p.userId;
+    final avg = _reviews.isEmpty
+        ? 0.0
+        : _reviews.fold<double>(0, (s, r) => s + ((r['rating'] as num?)?.toDouble() ?? 0)) / _reviews.length;
+
+    return Card(
+      margin: EdgeInsets.zero,
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                const Icon(Icons.star_rounded, color: Colors.amber, size: 20),
+                const SizedBox(width: 6),
+                Text(
+                  _reviews.isEmpty
+                      ? 'Avis (0)'
+                      : '${avg.toStringAsFixed(1)} / 5 (${_reviews.length})',
+                  style: const TextStyle(fontWeight: FontWeight.w800),
+                ),
+                const Spacer(),
+                if (canReview)
+                  TextButton.icon(
+                    onPressed: () => _openReviewSheet(p),
+                    icon: const Icon(Icons.rate_review_outlined, size: 16),
+                    label: const Text('Noter'),
+                  ),
+              ],
+            ),
+            if (_reviews.isNotEmpty) ...[
+              const Divider(height: 16),
+              ..._reviews.take(5).map((r) {
+                final stars = (r['rating'] as num?)?.toInt() ?? 0;
+                final comment = (r['comment'] ?? '').toString().trim();
+                return Padding(
+                  padding: const EdgeInsets.only(bottom: 10),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('★' * stars + '☆' * (5 - stars), style: TextStyle(color: Colors.amber.shade800, fontSize: 13)),
+                      if (comment.isNotEmpty) ...[
+                        const SizedBox(height: 2),
+                        Text(comment, style: const TextStyle(fontSize: 13)),
+                      ],
+                    ],
+                  ),
+                );
+              }),
+            ],
+          ],
+        ),
+      ),
     );
   }
 
