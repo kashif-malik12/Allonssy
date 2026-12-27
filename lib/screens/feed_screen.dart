@@ -1493,6 +1493,8 @@ class _FeedScreenState extends State<FeedScreen> with WidgetsBindingObserver {
 
   Widget _buildFeedSummaryBanner() {
     final theme = Theme.of(context);
+    final l10n = context.l10n;
+    final showLocalHubShortcut = MediaQuery.of(context).size.width < 1100;
     return Padding(
       padding: const EdgeInsets.fromLTRB(12, 12, 12, 6),
       child: InkWell(
@@ -1573,7 +1575,20 @@ class _FeedScreenState extends State<FeedScreen> with WidgetsBindingObserver {
                   ],
                 ),
               ),
-              const SizedBox(width: 10),
+              if (showLocalHubShortcut) ...[
+                const SizedBox(width: 8),
+                ActionChip(
+                  avatar: const Icon(
+                    Icons.campaign_outlined,
+                    size: 16,
+                    color: Color(0xFF0F766E),
+                  ),
+                  label: Text(l10n.tr('local_hub_title')),
+                  onPressed: () => context.push('/local-hub'),
+                  visualDensity: VisualDensity.compact,
+                ),
+              ],
+              const SizedBox(width: 6),
               Icon(
                 _feedSummaryExpanded
                     ? Icons.keyboard_arrow_up_rounded
@@ -2397,6 +2412,31 @@ class _FeedScreenState extends State<FeedScreen> with WidgetsBindingObserver {
                   icon: Icons.fastfood,
                   label: l10n.tr('foods'),
                   onPressed: () => context.push('/foods'),
+                ),
+                _buildSidebarQuickLink(
+                  icon: Icons.campaign_outlined,
+                  label: l10n.tr('local_hub_title'),
+                  onPressed: () => context.push('/local-hub'),
+                ),
+                _buildSidebarQuickLink(
+                  icon: Icons.local_offer_outlined,
+                  label: l10n.isFrench ? 'Offres flash' : 'Flash Deals',
+                  onPressed: () => context.push('/flash-deals'),
+                ),
+                _buildSidebarQuickLink(
+                  icon: Icons.map_outlined,
+                  label: l10n.isFrench ? 'Autour de moi' : 'Around me',
+                  onPressed: () => context.push('/map'),
+                ),
+                _buildSidebarQuickLink(
+                  icon: Icons.groups_outlined,
+                  label: l10n.isFrench ? 'Groupes locaux' : 'Local Groups',
+                  onPressed: () => context.push('/groups'),
+                ),
+                _buildSidebarQuickLink(
+                  icon: Icons.military_tech_outlined,
+                  label: l10n.isFrench ? 'Badges & Top' : 'Badges & Top',
+                  onPressed: () => context.push('/badges'),
                 ),
               ],
             ),
@@ -3692,56 +3732,102 @@ class _FeedScreenState extends State<FeedScreen> with WidgetsBindingObserver {
               : const SizedBox.shrink(),
         ),
         Center(
-          child: GestureDetector(
-            onTap: () => setState(() => _showQuickFilters = !_showQuickFilters),
-            child: Container(
-              margin: const EdgeInsets.only(bottom: 8),
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
-              decoration: BoxDecoration(
-                color: hasActive
-                    ? Theme.of(context).colorScheme.primaryContainer
-                    : Theme.of(context).colorScheme.surface.withValues(alpha: 0.95),
-                borderRadius: BorderRadius.circular(999),
-                border: Border.all(
-                  color: hasActive
-                      ? Theme.of(context).colorScheme.primary.withValues(alpha: 0.4)
-                      : Theme.of(context).colorScheme.outline.withValues(alpha: 0.3),
-                ),
-                boxShadow: [
-                  BoxShadow(
-                    color: Colors.black.withValues(alpha: 0.12),
-                    blurRadius: 8,
-                    offset: const Offset(0, 2),
-                  ),
-                ],
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(
-                    _showQuickFilters ? Icons.expand_more : Icons.tune,
-                    size: 16,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              GestureDetector(
+                onTap: () => setState(() => _showQuickFilters = !_showQuickFilters),
+                child: Container(
+                  margin: const EdgeInsets.only(bottom: 8),
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+                  decoration: BoxDecoration(
                     color: hasActive
-                        ? Theme.of(context).colorScheme.primary
-                        : Theme.of(context).colorScheme.onSurface,
-                  ),
-                  const SizedBox(width: 6),
-                  Text(
-                    hasActive
-                        ? options.firstWhere((o) => o.$1 == _quickFilter,
-                            orElse: () => ('all', 'All')).$2
-                        : context.l10n.tr('filters'),
-                    style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w600,
+                        ? Theme.of(context).colorScheme.primaryContainer
+                        : Theme.of(context).colorScheme.surface.withValues(alpha: 0.95),
+                    borderRadius: BorderRadius.circular(999),
+                    border: Border.all(
                       color: hasActive
-                          ? Theme.of(context).colorScheme.primary
-                          : Theme.of(context).colorScheme.onSurface,
+                          ? Theme.of(context).colorScheme.primary.withValues(alpha: 0.4)
+                          : Theme.of(context).colorScheme.outline.withValues(alpha: 0.3),
                     ),
+                    boxShadow: [
+                      BoxShadow(
+                        color: Colors.black.withValues(alpha: 0.12),
+                        blurRadius: 8,
+                        offset: const Offset(0, 2),
+                      ),
+                    ],
                   ),
-                ],
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        _showQuickFilters ? Icons.expand_more : Icons.tune,
+                        size: 16,
+                        color: hasActive
+                            ? Theme.of(context).colorScheme.primary
+                            : Theme.of(context).colorScheme.onSurface,
+                      ),
+                      const SizedBox(width: 6),
+                      Text(
+                        hasActive
+                            ? options.firstWhere((o) => o.$1 == _quickFilter,
+                                orElse: () => ('all', 'All')).$2
+                            : context.l10n.tr('filters'),
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                          color: hasActive
+                              ? Theme.of(context).colorScheme.primary
+                              : Theme.of(context).colorScheme.onSurface,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
               ),
-            ),
+              const SizedBox(width: 8),
+              GestureDetector(
+                onTap: () => context.push('/local-hub'),
+                child: Container(
+                  margin: const EdgeInsets.only(bottom: 8),
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+                  decoration: BoxDecoration(
+                    color: Theme.of(context).colorScheme.surface.withValues(alpha: 0.95),
+                    borderRadius: BorderRadius.circular(999),
+                    border: Border.all(
+                      color: const Color(0xFF0F766E).withValues(alpha: 0.4),
+                    ),
+                    boxShadow: [
+                      BoxShadow(
+                        color: Colors.black.withValues(alpha: 0.12),
+                        blurRadius: 8,
+                        offset: const Offset(0, 2),
+                      ),
+                    ],
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(
+                        Icons.campaign_outlined,
+                        size: 16,
+                        color: Color(0xFF0F766E),
+                      ),
+                      const SizedBox(width: 6),
+                      Text(
+                        context.l10n.tr('local_hub_title'),
+                        style: const TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                          color: Color(0xFF0F766E),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
           ),
         ),
       ],

@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:emoji_picker_flutter/emoji_picker_flutter.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
@@ -58,6 +60,7 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
   bool _isRestaurantAuthor = false;
   String _authorType = 'person';
   bool _loading = false;
+  bool _aiDraftLoading = false;
 
   _ComposerMediaMode _mediaMode = _ComposerMediaMode.none;
   List<XFile> _selectedImages = const [];
@@ -78,6 +81,137 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
   void initState() {
     super.initState();
     _loadAuthorMetadata();
+  }
+
+  Future<void> _runAiPhotoDraft() async {
+    final isFrench = Localizations.localeOf(context).languageCode == 'fr';
+    if (_selectedImages.isEmpty) {
+      await _showQuickTemplatePicker(
+        isFrench: isFrench,
+        notice: isFrench
+            ? 'Ajoutez une photo d’abord pour l’analyse IA, ou choisissez un modèle rapide.'
+            : 'Add a photo first for AI analysis, or pick a quick template below.',
+      );
+      return;
+    }
+
+    setState(() => _aiDraftLoading = true);
+    try {
+      final bytes = await _selectedImages.first.readAsBytes();
+      final res = await Supabase.instance.client.functions.invoke(
+        'ai-listing-draft',
+        body: {
+          'image_base64': base64Encode(bytes),
+          'mime_type': 'image/jpeg',
+          'lang': isFrench ? 'fr' : 'en',
+        },
+      );
+      final data = res.data is Map ? Map<String, dynamic>.from(res.data as Map) : <String, dynamic>{};
+      if (data['ok'] == true && data['draft'] is Map) {
+        final draft = Map<String, dynamic>.from(data['draft'] as Map);
+        if (!mounted) return;
+        setState(() {
+          final title = (draft['title'] ?? '').toString().trim();
+          final desc = (draft['description'] ?? '').toString().trim();
+          final cat = (draft['category'] ?? '').toString();
+          final cond = (draft['condition'] ?? '').toString();
+          final price = draft['price_eur'];
+          if (title.isNotEmpty) _marketTitleCtrl.text = title;
+          if (desc.isNotEmpty && _contentCtrl.text.trim().isEmpty) _contentCtrl.text = desc;
+          if (marketMainCategories.contains(cat)) _selectedMarketCategory = cat;
+          if (['new', 'like_new', 'good', 'fair'].contains(cond)) _selectedCondition = cond;
+          if (price is num) _marketPriceCtrl.text = price.toStringAsFixed(0);
+        });
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(isFrench
+                ? 'Annonce pré-remplie par l’IA — vérifiez avant de publier.'
+                : 'Listing drafted by AI — review before posting.'),
+          ),
+        );
+      } else {
+        if (!mounted) return;
+        await _showQuickTemplatePicker(
+          isFrench: isFrench,
+          notice: isFrench
+              ? 'La vision IA n’est pas encore activée sur le serveur — utilisez un modèle rapide ci-dessous.'
+              : 'Vision AI is not configured on the server yet — use a quick template below.',
+        );
+      }
+    } catch (_) {
+      if (!mounted) return;
+      await _showQuickTemplatePicker(
+        isFrench: isFrench,
+        notice: isFrench
+            ? 'La vision IA n’est pas encore activée — choisissez un modèle rapide ci-dessous.'
+            : 'Vision AI is unavailable right now — pick a quick template below.',
+      );
+    } finally {
+      if (mounted) setState(() => _aiDraftLoading = false);
+    }
+  }
+
+  Future<void> _showQuickTemplatePicker({
+    required bool isFrench,
+    String? notice,
+  }) async {
+    final presets = isFrench
+        ? const [
+            ('Vélo ville bon état', 'bikes', 'good', '90', 'Vélo propre, freins et pneus OK. Remise en main propre.'),
+            ('Poussette bébé', 'toys', 'like_new', '80', 'Poussette peu servie, maison non-fumeur.'),
+            ('iPhone / Smartphone', 'mobile_phone', 'good', '250', 'Téléphone en bon état, débloqué tout opérateur.'),
+            ('Meuble / Déco', 'home_garden', 'good', '40', 'Meuble en très bon état, à récupérer sur place.'),
+            ('Don gratuit voisin', 'other', 'good', '0', 'À donner gratuitement à un voisin intéressé.'),
+          ]
+        : const [
+            ('City Bike (Good)', 'bikes', 'good', '90', 'Clean city bike, brakes & tires OK. Local pickup.'),
+            ('Baby Stroller', 'toys', 'like_new', '80', 'Lightly used stroller, smoke-free home.'),
+            ('Smartphone', 'mobile_phone', 'good', '250', 'Unlocked phone in good working condition.'),
+            ('Furniture / Decor', 'home_garden', 'good', '40', 'Sturdy item in good shape, local pickup.'),
+            ('Free Giveaway', 'other', 'good', '0', 'Giving away free to a neighbour.'),
+          ];
+
+    await showModalBottomSheet<void>(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                isFrench ? 'Modèles d’annonce rapide' : 'Quick Listing Templates',
+                style: Theme.of(ctx).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800),
+              ),
+              if (notice != null) ...[
+                const SizedBox(height: 6),
+                Text(notice, style: const TextStyle(fontSize: 12, color: Colors.black54)),
+              ],
+              const SizedBox(height: 10),
+              ...presets.map(
+                (p) => ListTile(
+                  dense: true,
+                  leading: const Icon(Icons.auto_awesome_outlined),
+                  title: Text(p.$1),
+                  subtitle: Text('${p.$4} € · ${localizedMarketCategoryLabel(p.$2, isFrench: isFrench)}'),
+                  onTap: () {
+                    setState(() {
+                      _marketTitleCtrl.text = p.$1;
+                      _selectedMarketCategory = p.$2;
+                      _selectedCondition = p.$3;
+                      _marketPriceCtrl.text = p.$4;
+                      _contentCtrl.text = p.$5;
+                    });
+                    Navigator.pop(ctx);
+                  },
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
   @override
@@ -865,6 +999,27 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
                   ),
                   const SizedBox(height: 12),
                   if (_isMarketPost || _isServicePost || _isFoodAdPost) ...[
+                    if (_isMarketPost) ...[
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: OutlinedButton.icon(
+                          onPressed: _aiDraftLoading ? null : _runAiPhotoDraft,
+                          icon: _aiDraftLoading
+                              ? const SizedBox(
+                                  width: 14,
+                                  height: 14,
+                                  child: CircularProgressIndicator(strokeWidth: 2),
+                                )
+                              : const Icon(Icons.auto_awesome, size: 18),
+                          label: Text(
+                            isFrench
+                                ? 'Remplissage IA depuis photo'
+                                : 'AI Photo-to-Listing Fill',
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                    ],
                     TextField(
                       controller: _marketTitleCtrl,
                       decoration: InputDecoration(

@@ -23,6 +23,7 @@ import '../../../widgets/global_app_bar.dart';
 import '../../../widgets/global_bottom_nav.dart';
 import '../../../widgets/post_media_view.dart';
 import '../../../widgets/tagged_content.dart';
+import '../../../widgets/neighbour_badges_row.dart';
 import '../../../widgets/report_post_sheet.dart'; // ✅ NEW
 import '../../../widgets/report_user_sheet.dart'; // ✅ NEW
 
@@ -214,6 +215,7 @@ class _ProfileDetailScreenState extends State<ProfileDetailScreen> {
             const SizedBox(height: 10),
             Text(bio),
           ],
+          NeighbourBadgesRow(userId: widget.profileId),
           if (businessDescription != null) ...[
             const SizedBox(height: 10),
             Text(

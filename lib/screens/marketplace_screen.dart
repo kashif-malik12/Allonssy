@@ -556,56 +556,74 @@ class _MarketplaceScreenState extends State<MarketplaceScreen> {
               },
             ),
           ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(12, 0, 12, 4),
-            child: Row(
-              children: [
-                ActionChip(
-                  avatar: Icon(
-                    _showFilters ? Icons.expand_less : Icons.tune,
-                    size: 18,
+          Align(
+            alignment: Alignment.centerLeft,
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.fromLTRB(12, 0, 12, 4),
+              child: Row(
+                children: [
+                  ActionChip(
+                    avatar: Icon(
+                      _showFilters ? Icons.expand_less : Icons.tune,
+                      size: 18,
+                    ),
+                    label: Text(l10n.tr('filters')),
+                    onPressed: () => setState(() => _showFilters = !_showFilters),
+                    backgroundColor: _activeFilterCount > 0
+                        ? Theme.of(context).colorScheme.primaryContainer
+                        : null,
                   ),
-                  label: Text(l10n.tr('filters')),
-                  onPressed: () => setState(() => _showFilters = !_showFilters),
-                  backgroundColor: _activeFilterCount > 0
-                      ? Theme.of(context).colorScheme.primaryContainer
-                      : null,
-                ),
-                if (_activeFilterCount > 0) ...[
                   const SizedBox(width: 8),
-                  Text(
-                    '($_activeFilterCount)',
-                    style: TextStyle(
-                      fontSize: 13,
-                      color: Theme.of(context).colorScheme.primary,
-                      fontWeight: FontWeight.w600,
-                    ),
+                  FilterChip(
+                    avatar: const Icon(Icons.volunteer_activism_outlined, size: 16),
+                    label: Text(l10n.tr('free_giveaway_only')),
+                    selected: _onlyFree,
+                    onSelected: (v) => setState(() => _onlyFree = v),
+                    showCheckmark: false,
                   ),
-                  const SizedBox(width: 4),
-                  TextButton(
-                    onPressed: () {
-                      setState(() {
-                        _selectedCategory = 'all';
-                        _selectedIntent = 'all';
-                        _selectedCondition = 'all';
-                        _sortBy = 'date_desc';
-                        _hideSold = false;
-                        _onlySaved = false;
-                        _onlyPriceDrop = false;
-                        _onlyFree = false;
-                        _selectedSource = 'all';
-                      });
-                      _load();
-                    },
-                    style: TextButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(horizontal: 8),
-                      minimumSize: Size.zero,
-                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                    ),
-                    child: Text(l10n.tr('clear')),
+                  const SizedBox(width: 8),
+                  ActionChip(
+                    avatar: const Icon(Icons.notifications_active_outlined, size: 16),
+                    label: Text(l10n.tr('search_alerts_title')),
+                    onPressed: () => context.push('/search-alerts'),
                   ),
+                  if (_activeFilterCount > 0) ...[
+                    const SizedBox(width: 8),
+                    Text(
+                      '($_activeFilterCount)',
+                      style: TextStyle(
+                        fontSize: 13,
+                        color: Theme.of(context).colorScheme.primary,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    const SizedBox(width: 4),
+                    TextButton(
+                      onPressed: () {
+                        setState(() {
+                          _selectedCategory = 'all';
+                          _selectedIntent = 'all';
+                          _selectedCondition = 'all';
+                          _sortBy = 'date_desc';
+                          _hideSold = false;
+                          _onlySaved = false;
+                          _onlyPriceDrop = false;
+                          _onlyFree = false;
+                          _selectedSource = 'all';
+                        });
+                        _load();
+                      },
+                      style: TextButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                        minimumSize: Size.zero,
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      ),
+                      child: Text(l10n.tr('clear')),
+                    ),
+                  ],
                 ],
-              ],
+              ),
             ),
           ),
           AnimatedSize(
@@ -772,25 +790,6 @@ class _MarketplaceScreenState extends State<MarketplaceScreen> {
                                   Text(l10n.tr('price_drop_only')),
                                 ],
                               ),
-                            ),
-                            InkWell(
-                              onTap: () => setState(() => _onlyFree = !_onlyFree),
-                              borderRadius: BorderRadius.circular(8),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Checkbox(
-                                    value: _onlyFree,
-                                    onChanged: (v) => setState(() => _onlyFree = v ?? false),
-                                  ),
-                                  Text(l10n.tr('free_giveaway_only')),
-                                ],
-                              ),
-                            ),
-                            ActionChip(
-                              avatar: const Icon(Icons.notifications_active_outlined, size: 16),
-                              label: Text(l10n.tr('search_alerts_title')),
-                              onPressed: () => context.push('/search-alerts'),
                             ),
                           ],
                         ),

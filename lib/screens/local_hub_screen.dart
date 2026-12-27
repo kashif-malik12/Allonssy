@@ -532,7 +532,38 @@ class _LocalHubScreenState extends State<LocalHubScreen>
         children: [
           SingleChildScrollView(
             scrollDirection: Axis.horizontal,
-            padding: const EdgeInsets.fromLTRB(12, 10, 12, 6),
+            padding: const EdgeInsets.fromLTRB(12, 10, 12, 2),
+            child: Row(
+              children: [
+                ActionChip(
+                  avatar: const Icon(Icons.local_offer_outlined, size: 16, color: Colors.deepOrange),
+                  label: Text(l10n.isFrench ? 'Offres flash' : 'Flash Deals'),
+                  onPressed: () => context.push('/flash-deals'),
+                ),
+                const SizedBox(width: 8),
+                ActionChip(
+                  avatar: const Icon(Icons.map_outlined, size: 16, color: Color(0xFF0F766E)),
+                  label: Text(l10n.isFrench ? 'Carte' : 'Map'),
+                  onPressed: () => context.push('/map'),
+                ),
+                const SizedBox(width: 8),
+                ActionChip(
+                  avatar: const Icon(Icons.groups_outlined, size: 16, color: Colors.indigo),
+                  label: Text(l10n.isFrench ? 'Groupes' : 'Groups'),
+                  onPressed: () => context.push('/groups'),
+                ),
+                const SizedBox(width: 8),
+                ActionChip(
+                  avatar: const Icon(Icons.military_tech_outlined, size: 16, color: Colors.amber),
+                  label: Text(l10n.isFrench ? 'Badges' : 'Badges'),
+                  onPressed: () => context.push('/badges'),
+                ),
+              ],
+            ),
+          ),
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.fromLTRB(12, 6, 12, 6),
             child: Row(
               children: _cities.map((city) {
                 final selected = _selectedCity == city;

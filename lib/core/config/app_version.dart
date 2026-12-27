@@ -1,8 +1,8 @@
 /// Single source of truth for the running app version & build number.
 /// Keep in sync with `version:` in `pubspec.yaml` whenever cutting a release.
 class AppVersion {
-  static const String version = '1.3.5';
-  static const int buildNumber = 13;
+  static const String version = '1.3.6';
+  static const int buildNumber = 14;
 
   static const String updateManifestUrl =
       'https://app.allonssy.com/app_version.json';

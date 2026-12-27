@@ -45,6 +45,10 @@ import '../screens/foods_screen.dart';
 import '../screens/restaurants_screen.dart';
 import '../screens/local_hub_screen.dart';
 import '../screens/search_alerts_screen.dart';
+import '../screens/flash_deals_screen.dart';
+import '../screens/neighborhood_map_screen.dart';
+import '../screens/badges_screen.dart';
+import '../screens/groups_screen.dart';
 import '../screens/businesses_screen.dart';
 import '../screens/feedback_screen.dart';
 import '../widgets/main_shell.dart';
@@ -117,6 +121,11 @@ final appRouterProvider = Provider<GoRouter>((ref) {
           path == '/restaurants' ||
           path == '/local-hub' ||
           path == '/search-alerts' ||
+          path == '/flash-deals' ||
+          path == '/map' ||
+          path == '/badges' ||
+          path == '/groups' ||
+          path.startsWith('/groups/') ||
           path == '/businesses' ||
           path == '/foods' ||
           path.startsWith('/foods/') ||
@@ -391,6 +400,38 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/search-alerts',
         builder: (context, state) => const SearchAlertsScreen(),
+      ),
+
+      GoRoute(
+        path: '/flash-deals',
+        builder: (context, state) => const FlashDealsScreen(),
+      ),
+
+      GoRoute(
+        path: '/map',
+        builder: (context, state) {
+          final layer = state.uri.queryParameters['layer'] ?? 'ALL';
+          return NeighborhoodMapScreen(initialLayer: layer);
+        },
+      ),
+
+      GoRoute(
+        path: '/badges',
+        builder: (context, state) {
+          final uid = state.uri.queryParameters['user'];
+          return BadgesScreen(userId: uid);
+        },
+      ),
+
+      GoRoute(
+        path: '/groups',
+        builder: (context, state) => const GroupsScreen(),
+      ),
+
+      GoRoute(
+        path: '/groups/:id',
+        builder: (context, state) =>
+            GroupDetailScreen(groupId: state.pathParameters['id']!),
       ),
 
       GoRoute(
