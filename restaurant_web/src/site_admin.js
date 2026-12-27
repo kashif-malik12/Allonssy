@@ -1,4 +1,4 @@
-import { createGrowthPanels } from './growth_tools.js?v=market1';
+import { createGrowthPanels } from './growth_tools.js?v=market3';
 // Shopify-style Advanced Website Design Builder & Theme Customizer.
 // Supports split-screen live preview (Desktop/Tablet/Mobile), reorderable homepage sections,
 // global design tokens (colors, fonts, radii, hero/header/button styles), draft/publish/revert,

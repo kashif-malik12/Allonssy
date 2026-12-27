@@ -1,4 +1,4 @@
-import { createGrowthPanels } from './growth_tools.js?v=market1';
+import { createGrowthPanels } from './growth_tools.js?v=market3';
 // Shopify-grade Owner Marketing Suite:
 // Funnel analytics, UTM sources, daily SVG trend, VIP Subscribers CRM (+ CSV export),
 // Welcome Offer Popup builder, Pixels (GA4 / Meta / TikTok), Playbooks, Campaigns, UTM Builder & QR Flyer.

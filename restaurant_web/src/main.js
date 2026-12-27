@@ -1,4 +1,4 @@
-import { renderRegister,renderWebsite,hasLayout } from './templates.js?v=market2';
+import { renderRegister,renderWebsite,hasLayout } from './templates.js?v=market3';
 import { initErrorMonitoring } from './consent_and_errors.js?v=market2';
 
 

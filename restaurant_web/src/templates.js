@@ -1,5 +1,5 @@
 // IDs match restaurant_ops.templates. Both preview and deployed stores use this registry.
-const templates = new Map([[1, () => import('./pos_view.js?v=market2')]]);
+const templates = new Map([[1, () => import('./pos_view.js?v=market3')]]);
 export async function renderRegister(root, store, categories, items, client, demo = false, options = {}) {
   const load = templates.get(store.template_id);
   if (!load) throw new Error('Unsupported POS template');

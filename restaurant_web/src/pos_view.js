@@ -3,8 +3,8 @@ import { byCatalogName, catalogEntriesByName } from './catalog_sort.js';
 
 import { playOrderAlert, playSuccessChime } from './sound.js';
 import { t, getLang, setLang, renderLangSwitch } from './i18n.js';
-import { createSiteAdmin } from './site_admin.js?v=market1';
-import { createMarketingPortal } from './marketing_portal.js?v=growth1';
+import { createSiteAdmin } from './site_admin.js?v=market3';
+import { createMarketingPortal } from './marketing_portal.js?v=market3';
 
 export function renderPosView(container, store, categories, items, supabase, demo=false, options={}) {
   let currentLang = getLang();
@@ -91,6 +91,72 @@ export function renderPosView(container, store, categories, items, supabase, dem
   let analyticsPeriod = 'today';
   let isSubmittingSale = false;
   const isTestMode = !!store.is_test_mode;
+  const offlineQueueKey = `allonssy_pos_offline_queue_${store.id}`;
+  let isOnline = typeof navigator === 'undefined' ? true : navigator.onLine !== false;
+  function readOfflineQueue() {
+    try {
+      const parsed = JSON.parse(localStorage.getItem(offlineQueueKey) || '[]');
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  }
+  function writeOfflineQueue(queue) {
+    try {
+      localStorage.setItem(offlineQueueKey, JSON.stringify(Array.isArray(queue) ? queue : []));
+    } catch {}
+  }
+  let offlinePendingCount = demo ? 0 : readOfflineQueue().length;
+  let isSyncingOffline = false;
+  async function syncOfflineQueue() {
+    if (demo || isSyncingOffline || !isOnline) return;
+    const queue = readOfflineQueue();
+    if (!queue.length) {
+      offlinePendingCount = 0;
+      return;
+    }
+    isSyncingOffline = true;
+    const remaining = [...queue];
+    let syncedAny = false;
+    try {
+      while (remaining.length > 0 && navigator.onLine !== false) {
+        const entry = remaining[0];
+        let orderId = entry.order_id || null;
+        if (!orderId) {
+          const { data: orderData, error: orderError } = await supabase
+            .from('restaurant_orders')
+            .insert(entry.order)
+            .select('id')
+            .single();
+          if (orderError) {
+            if (/fetch|network|timeout/i.test(String(orderError.message || ''))) break;
+            throw orderError;
+          }
+          orderId = orderData.id;
+          entry.order_id = orderId;
+          writeOfflineQueue(remaining);
+        }
+        const rows = (entry.items || []).map(it => ({ ...it, order_id: orderId }));
+        if (rows.length) {
+          const { error: itemsError } = await supabase.from('restaurant_order_items').insert(rows);
+          if (itemsError) {
+            if (/fetch|network|timeout/i.test(String(itemsError.message || ''))) break;
+            throw itemsError;
+          }
+        }
+        remaining.shift();
+        syncedAny = true;
+      }
+    } catch (err) {
+      console.error('Offline queue sync error:', err);
+    } finally {
+      writeOfflineQueue(remaining);
+      offlinePendingCount = remaining.length;
+      isSyncingOffline = false;
+      if (syncedAny) fetchOrders();
+      else renderPosScreen();
+    }
+  }
 
   function escapeHtml(str) {
     return String(str ?? '')
@@ -774,6 +840,11 @@ export function renderPosView(container, store, categories, items, supabase, dem
       window.addEventListener('focus',()=>{if(activeTab==='live_orders')fetchOrders();});
       setInterval(()=>{if(!document.hidden && activeTab==='live_orders'&&!document.querySelector('dialog[open]'))fetchOrders();},15000);
     }else if (!demo) subscribeToOrders();
+    if (!demo) {
+      window.addEventListener('online', () => { isOnline = true; renderPosScreen(); syncOfflineQueue(); });
+      window.addEventListener('offline', () => { isOnline = false; renderPosScreen(); });
+      if (isOnline && offlinePendingCount > 0) syncOfflineQueue();
+    }
   }
 
   function renderPosScreen({ revealLatest = false } = {}) {

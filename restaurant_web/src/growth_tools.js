@@ -20,7 +20,9 @@ const PAGE_SLUGS = [
   ['about', 'À propos / About'],
   ['allergens', 'Allergènes / Allergens'],
   ['catering', 'Traiteur / Catering'],
-  ['privacy', say('Confidentialité (RGPD)', 'Privacy (GDPR)')], ['terms', say('CGV', 'Terms')], ['legal', 'Mentions légales / Legal'],
+  ['privacy', 'Confidentialité (RGPD) / Privacy (GDPR)'],
+  ['terms', 'CGV / Terms'],
+  ['legal', 'Mentions légales / Legal'],
 ];
 
 export function exportProductFeedCsv(store, items) {
