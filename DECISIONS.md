@@ -83,3 +83,15 @@ Compared the neighbourhood landing page, three-phase marketing plan, Flutter rou
   - Built and deployed **Flutter Web `1.3.5+13`** to `https://app.allonssy.com/` (preserved `restaurant_web/`, `professional_web/`, `merchants/`, `weekend_guide.json`, cron HTML); verified live `version.json` (`1.3.5` / `13`), `app_version.json`, `9/9` health checks, and `0` console/page errors in headless Chrome.
   - Built signed Android release bundle (`app-release.aab`, `152.4 MB`) and committed **`1.3.5 (versionCode=13)`** with FR/EN release notes to **Google Play Console `production` track** (edit `07133518195745228288`). Temporary signing files removed from `app/android/` automatically.
   - iOS remains `1.3.2+10` until signed/uploaded via `.github/workflows/ios_build.yml`.
+
+## 2026-12-27 | Release `1.3.6+14`: Visible Local Hub, Flash Deals, Around Me Map, Local Groups, Badges & AI Listing Stub
+
+- **Visibility fixes (`feed_screen.dart`, `marketplace_screen.dart`):** Wired unreachable `/local-hub` shortcut into desktop sidebar, mobile/narrow-web feed summary banner, and mobile floating bar; surfaced **Free / Giveaway** and **Search alerts** chips directly in the Marketplace top bar.
+- **Additive DB migration (`20261227100000_community_engagement_suite.sql`, applied live on `home-web`):**
+  - `local_flash_deals`, `local_flash_deal_claims`, and row-locked `claim_flash_deal(uuid)` RPC.
+  - `local_groups`, `local_group_members`, `local_group_posts`, `create_local_group(...)`, and `toggle_local_group_membership(uuid)` (`6` starter community rooms seeded, no fake users).
+  - `user_badges`, `get_user_badges(uuid)`, `refresh_my_badges()`, and `get_community_leaderboard(text)`.
+  - `get_nearby_map_pins(text)` returning unified public pins (`176` live pins at launch).
+- **New Flutter screens (`1.3.6+14`, `40/40` tests green, `flutter analyze` 0 issues):**
+  - `/flash-deals` (`flash_deals_screen.dart`), `/map` (`neighborhood_map_screen.dart` via `flutter_map 8.4.0` + `latlong2 0.10.1`), `/groups` & `/groups/:id` (`groups_screen.dart`), `/badges` (`badges_screen.dart` + `neighbour_badges_row.dart` on profiles), and **AI Photo-to-Listing Fill** (`create_post_screen.dart` calling env-only `ai-listing-draft` stub with bilingual Quick Listing Templates fallback).
+- **Cron verification (`2026-12-27`):** `live_health.log` OK (`200` + expected Stripe `503`), `error_prune.log` OK (`0` pruned), `search_alerts.log` OK, `pro_leads.log` OK; `weekend_guide.log` awaits first Friday `08:00 UTC` run.
