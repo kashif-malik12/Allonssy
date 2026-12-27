@@ -36,9 +36,10 @@ The full Git repository lives on `home-web:/home/deploy/projects/allonssy` (`mai
   - Uncommitted/local scratch artifacts in root (`flutter_01..06.log`, `flutter_01.png`, `analyze_output.txt`, `web_build.log`) — ignored or clean up as needed.
 ## Current Release & Focus (2026-12-26)
 
-- **Codebase baseline:** `1.3.5+13` (branch `main`, CI via `.github/workflows/ci.yml`, `40/40` Flutter tests passing).
+- **Codebase baseline:** `1.3.6+14` (branch `main`, CI via `.github/workflows/ci.yml`, `40/40` Flutter tests passing).
 - **Primary product surfaces:** Resident App (Feed with `ACTU`/`VOISIN`, Marketplace with Free/Don & Saved Search Alerts, Gigs with Reviews, Hyper-Local Hub with Alerts/Events/Polls), Restaurant Storefronts + POS + Theme Studio + Stripe-ready checkout + Pickup Slots, and Professional Sites with live Quote/Booking Inbox + PDF Devis/Facture.
 - **Next phase:** Codebase is feature-locked for marketing & activation. Focus exclusively on onboarding the first **3–5 real restaurants** (switch out of Test Mode, complete legal page SIRET placeholders), **10+ local professionals**, and seeding real local neighbourhood discussions/events.
+- **Restaurant POS status (`2026-12-27`):** Fixed `c044b8a` (`growth_tools.js` top-level `say()` + `pos_view.js` offline queue declarations), deployed `?v=market3` chain to `/var/www/local_social_web/restaurant_web/`, verified in headless Chrome CDP.
 - **Live releases (`1.3.6+14`):** Flutter Web `1.3.6+14` deployed to `https://app.allonssy.com/` and Android `1.3.6 (14)` committed to Google Play `production` (`edit 10132998680816475156`).
 - **Remaining external gates (when ready):** Stripe live keys (`.functions.env`), iOS App Store upload + APNs, Royal Food Test Mode → Live toggle, and NF525/LNE certification advice.
 - **Printer note:** Seiko Instruments **RP-D10** works indirectly via OS driver / Chrome `--kiosk-printing` or Android RawBT print service; no raw ESC/POS SDK is bundled yet.
