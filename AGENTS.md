@@ -82,3 +82,5 @@ Read [permanent rules](NOTES.md) first, then [product scope](PROJECT.md) and the
 - **New Supabase migrations (`2026-12-26`):** `20261226220000_market_readiness_suite.sql`, `20261226221000_legal_pages_and_retention.sql`, `20261226223000_hyperlocal_hub.sql`, `20261226224500_nonfood_growth_suite.sql`, `20261226230000_glue_matchers_and_alerts.sql`.
 - **New Edge Functions:** `stripe-checkout`, `stripe-webhook` (env-only secrets; returns `503 stripe_not_configured` until set).
 - **New Cron Scripts & CI:** `scripts/check_live_health.sh` (`*/15`), `prune_old_client_error_logs()` (`03:30 UTC`), `scripts/generate_weekend_guide.py` (Fri `08:00 UTC`), `scripts/match_search_alerts.py` (`*/10`), `scripts/dispatch_pro_lead_alerts.py` (`*/5`), `.github/workflows/ci.yml`.
+
+- **Security Audit (Windows, read-only, `$0` tokens):** Run `F:\Dev Projects\Run Security Audit.bat` (script `Automation n8n\scripts\run-all-security-audits.ps1`; daily task `SecurityAudit-Daily-Quick` at `08:30`; report `Automation n8n\reports\security-summary-latest.html`).
