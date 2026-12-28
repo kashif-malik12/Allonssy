@@ -3,13 +3,33 @@
 // Requires STRIPE_SECRET_KEY (and SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY) in runtime env.
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
 
-const corsHeaders = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
-  "Access-Control-Allow-Methods": "POST, OPTIONS",
-};
+function resolveCorsOrigin(req: Request): string {
+  const origin = (req.headers.get("origin") ?? "").trim();
+  if (!origin) return "https://app.allonssy.com";
+  if (
+    origin === "https://allonssy.com" ||
+    origin === "https://app.allonssy.com" ||
+    /^https:\/\/[a-z0-9-]+\.allonssy\.com$/i.test(origin) ||
+    /^http:\/\/(?:localhost|127\.0\.0\.1)(?::\d+)?$/i.test(origin)
+  ) {
+    return origin;
+  }
+  return "https://app.allonssy.com";
+}
+
+function getCorsHeaders(req: Request, extraHeaders = ""): Record<string, string> {
+  return {
+    "Access-Control-Allow-Origin": resolveCorsOrigin(req),
+    "Vary": "Origin",
+    "Access-Control-Allow-Headers": extraHeaders
+      ? `authorization, x-client-info, apikey, content-type, ${extraHeaders}`
+      : "authorization, x-client-info, apikey, content-type",
+    "Access-Control-Allow-Methods": "POST, OPTIONS",
+  };
+}
 
 Deno.serve(async (req) => {
+  const corsHeaders = getCorsHeaders(req);
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
   if (req.method !== "POST") {
     return new Response(JSON.stringify({ error: "Method not allowed" }), {

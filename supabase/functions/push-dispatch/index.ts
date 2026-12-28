@@ -52,18 +52,12 @@ const firebasePrivateKey = (
 const pushDispatchSecret =
   (Deno.env.get("PUSH_DISPATCH_SECRET") ?? secretConfig.pushDispatchSecret ?? "").trim();
 
-const corsHeaders = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type, x-push-secret",
-  "Access-Control-Allow-Methods": "POST, OPTIONS",
-};
-
 async function ensureAuthorized(req: Request, body?: DispatchBody) {
   const providedSecret = req.headers.get("x-push-secret")?.trim() ?? "";
   const providedBodySecret = body?.pushSecret?.trim() ?? "";
   if (
     pushDispatchSecret &&
-    (providedSecret === pushDispatchSecret || providedBodySecret === pushDispatchSecret)
+    (timingSafeEqualStr(providedSecret, pushDispatchSecret) || timingSafeEqualStr(providedBodySecret, pushDispatchSecret))
   ) {
     return;
   }
@@ -232,7 +226,43 @@ async function sendToToken(
   };
 }
 
+function resolveCorsOrigin(req: Request): string {
+  const origin = (req.headers.get("origin") ?? "").trim();
+  if (!origin) return "https://app.allonssy.com";
+  if (
+    origin === "https://allonssy.com" ||
+    origin === "https://app.allonssy.com" ||
+    /^https:\/\/[a-z0-9-]+\.allonssy\.com$/i.test(origin) ||
+    /^http:\/\/(?:localhost|127\.0\.0\.1)(?::\d+)?$/i.test(origin)
+  ) {
+    return origin;
+  }
+  return "https://app.allonssy.com";
+}
+
+function getCorsHeaders(req: Request, extraHeaders = ""): Record<string, string> {
+  return {
+    "Access-Control-Allow-Origin": resolveCorsOrigin(req),
+    "Vary": "Origin",
+    "Access-Control-Allow-Headers": extraHeaders
+      ? `authorization, x-client-info, apikey, content-type, ${extraHeaders}`
+      : "authorization, x-client-info, apikey, content-type",
+    "Access-Control-Allow-Methods": "POST, OPTIONS",
+  };
+}
+
+function timingSafeEqualStr(a: string, b: string): boolean {
+  const enc = new TextEncoder();
+  const ab = enc.encode(a);
+  const bb = enc.encode(b);
+  if (ab.length !== bb.length) return false;
+  let diff = 0;
+  for (let i = 0; i < ab.length; i++) diff |= ab[i] ^ bb[i];
+  return diff === 0;
+}
+
 Deno.serve(async (req) => {
+  const corsHeaders = getCorsHeaders(req, "x-push-secret");
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
   }

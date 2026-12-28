@@ -708,7 +708,7 @@ function renderTown(tab) {
     var d = towns[tab.getAttribute("data-town")];
     nameEl.textContent = d.name;
     textEl.textContent = translate(d.text);
-    tagsEl.innerHTML = "";
+    tagsEl.textContent = "";
     d.tags.forEach(function (tag) {
       var s = document.createElement("span");
       s.textContent = translate(tag);
