@@ -81,3 +81,6 @@ output/
 
 
 /marketing/.campaign/
+
+# Local AI CLI settings (may contain MCP/API tokens)
+.gemini/settings.json
