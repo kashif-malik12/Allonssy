@@ -39,3 +39,7 @@
 ## Strict 4-File Documentation Lock (NO NEW `.md` FILES)
 - **ONLY these 4 `.md` files are allowed in this project:** `AGENTS.md`, `NOTES.md`, `PROJECT.md`, and `DECISIONS.md`.
 - **Do NOT create ANY new `.md` file** (no `TODO.md`, `PLAN.md`, `SUMMARY.md`, `REPORT.md`, `CHECKLIST.md`, etc.) anywhere in the repo unless the owner explicitly orders a specific new file by name. Merge all checklists, plans, notes, and summaries into the existing 4 files (`PROJECT.md` for scope/to-dos, `DECISIONS.md` for changelog, `AGENTS.md` for engineering guide; `NOTES.md` stays owner-locked).
+
+## QA & Handover (Local n8n Automation Server)
+- **Where possible, use the local `n8n` automation server (`Automation-01` / `automation-01`, `127.0.0.1:5678`, backed by local Ollama on `ai-server-01`) to run token-free QA tests before handover.**
+- Prefer automated local `n8n` workflows (zero cloud LLM tokens) for repeatable end-to-end, regression, and API-contract checks before reporting work as ready for handover.
