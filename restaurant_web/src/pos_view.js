@@ -76,6 +76,14 @@ export function renderPosView(container, store, categories, items, supabase, dem
   let isCatSliderOpen = false;
   let counterCustomerName = '';
   let counterGridCols = 5;
+  const COUNTER_GRID_COLS_CLASS = {
+    2: 'grid-cols-2',
+    3: 'grid-cols-3',
+    4: 'grid-cols-4',
+    5: 'grid-cols-5',
+    6: 'grid-cols-6',
+  };
+  const getCounterGridCols = () => (COUNTER_GRID_COLS_CLASS[counterGridCols] ? counterGridCols : 5);
   let askCustomerName = localStorage.getItem('rf_ask_customer_name') !== 'false';
   let counterSelectedCat = categories[0]?.id || null;
   let discountsList = [];
@@ -1479,7 +1487,7 @@ export function renderPosView(container, store, categories, items, supabase, dem
                 `).join('')}
               </div>
             ` : ''}
-            <div class="flex-1 min-h-0 overflow-y-auto ${isCatSliderOpen ? `grid grid-cols-${counterGridCols} gap-3 content-start p-3` : 'space-y-1.5'} py-2 hide-scrollbar">
+            <div class="flex-1 min-h-0 overflow-y-auto ${isCatSliderOpen ? `grid ${COUNTER_GRID_COLS_CLASS[getCounterGridCols()]} gap-3 content-start p-3` : 'space-y-1.5'} py-2 hide-scrollbar"${isCatSliderOpen ? ` style="grid-template-columns:repeat(${getCounterGridCols()},minmax(0,1fr))"` : ''}>
               <!-- Home / All Categories mini-tile -->
               <button data-counter-cat="" class="counter-cat-btn w-full ${isCatSliderOpen ? 'p-4 rounded-2xl' : 'p-1.5 rounded-xl'} text-center transition-all flex flex-col items-center justify-center gap-2 group ${isHome ? 'bg-orange-600 text-white shadow-md shadow-orange-600/25 ring-2 ring-orange-500' : 'bg-slate-50 text-slate-700 hover:bg-slate-100 border border-slate-100'}">
                 <div class="${isCatSliderOpen ? 'w-24 h-24 sm:w-28 sm:h-28 text-4xl rounded-2xl' : 'w-8 h-8 text-sm rounded-lg'} ${isHome ? 'bg-orange-500 text-white' : 'bg-white text-orange-600'} flex items-center justify-center font-bold shadow-xs">
@@ -1563,14 +1571,14 @@ export function renderPosView(container, store, categories, items, supabase, dem
                   <div class="flex items-center justify-between">
                     <h3 class="text-xs font-extrabold uppercase tracking-wider text-slate-500">${currentLang === 'en' ? 'All Products' : 'Tous les produits'} (${items.length})</h3>
                   </div>
-                  <div class="grid grid-cols-${counterGridCols} gap-2.5">
+                  <div class="grid ${COUNTER_GRID_COLS_CLASS[getCounterGridCols()]} gap-2.5" style="grid-template-columns:repeat(${getCounterGridCols()},minmax(0,1fr))">
                     ${sortedItems.map(item => renderCounterProductTile(item)).join('')}
                   </div>
                 </div>
               </div>
             ` : `
               <!-- Filtered Category Products Grid -->
-              <div class="grid grid-cols-${counterGridCols} gap-2.5">
+              <div class="grid ${COUNTER_GRID_COLS_CLASS[getCounterGridCols()]} gap-2.5" style="grid-template-columns:repeat(${getCounterGridCols()},minmax(0,1fr))">
                 ${catItems.length === 0 ? `
                   <div class="col-span-full py-12 text-center text-slate-400">
                     <span class="text-3xl block mb-2">🍽️</span>
@@ -1882,7 +1890,8 @@ export function renderPosView(container, store, categories, items, supabase, dem
 
     container.querySelectorAll('.grid-cols-btn').forEach(btn => {
       btn.addEventListener('click', () => {
-        counterGridCols = Number(btn.getAttribute('data-grid-cols')) || 5;
+        const nextCols = Number(btn.getAttribute('data-grid-cols'));
+        counterGridCols = COUNTER_GRID_COLS_CLASS[nextCols] ? nextCols : 5;
         renderPosScreen();
       });
     });
