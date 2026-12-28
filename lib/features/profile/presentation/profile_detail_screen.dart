@@ -1974,7 +1974,12 @@ class _ProfileDetailScreenState extends State<ProfileDetailScreen> {
 
       final p = await _db
           .from('profiles')
-          .select('*')
+          .select(
+            'id, full_name, business_name, job_title, bio, business_profile, '
+            'avatar_url, city, zipcode, account_type, profile_type, org_kind, '
+            'is_restaurant, restaurant_type, business_type, business_subtype, '
+            'is_disabled, is_unclaimed, is_official_bot, siret, phone, website',
+          )
           .eq('id', widget.profileId)
           .maybeSingle();
       if (p == null || p['is_disabled'] == true) {
