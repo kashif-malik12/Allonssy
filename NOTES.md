@@ -43,3 +43,9 @@
 ## QA & Handover (Local n8n Automation Server)
 - **Where possible, use the local `n8n` automation server (`Automation-01` / `automation-01`, `127.0.0.1:5678`, backed by local Ollama on `ai-server-01`) to run token-free QA tests before handover.**
 - Prefer automated local `n8n` workflows (zero cloud LLM tokens) for repeatable end-to-end, regression, and API-contract checks before reporting work as ready for handover.
+
+## AI CLI Configs, PATs & Client Key Defaults (Mandatory — 2026-12-28)
+- **Never commit AI CLI / MCP config files** (`.gemini/settings.json`, `.claude/settings.local.json`, `.cursor/mcp.json`, `.codex/config.toml`, `mcp.json`, `.mcp.json`) — always keep them in `.gitignore`.
+- **Never commit personal access tokens (PATs)** in source or configs (Supabase `sbp_*`, GitHub `ghp_*`/`github_pat_*`, Vercel `vcp_*`/`vercel_*`, Cloudflare `cfut_*`, Resend `re_*`, OpenAI/Anthropic `sk-*`, Stripe `sk_live_*`/`whsec_*`).
+- **No hardcoded `AIza...` key `defaultValue` fallbacks** in client source code (e.g., Dart `String.fromEnvironment(..., defaultValue: '')`); inject client keys at build time via `--dart-define` / `.env.local` and keep every GCP API key restricted by app/referrer/IP and minimal API targets.
+- **If a PAT or secret is ever committed:** revoke/rotate it immediately at the provider first, remove it with `git rm --cached`, add it to `.gitignore`, and verify with `F:\Dev Projects\Run Security Audit.bat`.
